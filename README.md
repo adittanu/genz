@@ -29,7 +29,7 @@
 - **One name per agent.** Tabs name themselves after the agent's session title and keep following it (never touching tabs you named), and the agent's card and Pokémon use that same name.
 - **Pane headers on hover.** The `Claude Code · folder` header with split, zoom and close shows only while the pointer is on the pane.
 - **Tool buttons.** Files, Changes, Quota, SSH, Insights and Poké Ball folded behind one chevron (only the ones that are on show until you unfold them).
-- A black Kreat header (a matte black app-icon tile with the wave mark, the name in Geist, a hairline under it) and switches in black tracks, bordered pane cards, and no status bar: the machine and branch sit in the corner of the Pokémon strip. The chrome (sidebar, tab bar, Pokémon strip) is near-black (`#0a0a0b`, the layout's `colors.chrome`) and the sidebar's text is Geist; everything else uses theme colors, so any Herdr theme works.
+- A black Kreat header (a matte black app-icon tile with the wave mark, the name in Geist, a hairline under it) and switches in black tracks, bordered pane cards, and no status bar: the machine and branch sit in the corner of the Pokémon strip. The chrome (sidebar, tab bar, Pokémon strip) is near-black (`#0a0a0b`, the layout's `colors.chrome`) and the interface text is Geist (the layout's `ui_font`; terminals keep your font); everything else uses theme colors, so any Herdr theme works.
 
 ## What's in this repo
 

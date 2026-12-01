@@ -6,7 +6,7 @@ A Herdr layout built around one tall sidebar: a brand header, spaces, a card-sty
 
 ## What you see
 
-The window has no system title bar (`titlebar: "none"`; macOS lights at 12, 16). The tab bar and the brand row drag the window. The background is the theme's `canvas`. The layout root overrides one theme color, `colors: {chrome: "#0a0a0b"}`, so the sidebar, the tab bar and the Pokémon strip are near-black under any dark theme (every mod's `chrome` follows). The sidebar mods (`genz-chrome`, `genz-spaces`, `genz-agents`) draw their text in Geist (ships with Herdr; `.font_family` on their root); other fonts and sizes are not set by the layout: the person's `settings.json` decides them. The colors below are theme names.
+The window has no system title bar (`titlebar: "none"`; macOS lights at 12, 16). The tab bar and the brand row drag the window. The background is the theme's `canvas`. The layout root overrides one theme color, `colors: {chrome: "#0a0a0b"}`, so the sidebar, the tab bar and the Pokémon strip are near-black under any dark theme (every mod's `chrome` follows). The root also sets `ui_font: "Geist"` (ships with Herdr), so every mod's text (sidebar, tab bar, pane headers, strip, menus, toasts) is Geist in this layout; the sidebar mods (`genz-chrome`, `genz-spaces`, `genz-agents`) also set it on their root. The terminal font and the sizes are not set by the layout: the person's `settings.json` decides them. The colors below are theme names.
 
 **Left sidebar**, 342 px wide, `chrome` background, 1 px `border` divider on its right. It can't be dragged to resize (`resizable: false`, min 44, max 480). Under 160 px wide every sidebar mod draws a compact rail. Top to bottom:
 
@@ -78,7 +78,7 @@ The window has no system title bar (`titlebar: "none"`; macOS lights at 12, 16).
 
 Files of one folder: `layouts/genz.json`, `layouts/genz-preview.svg`, `backgrounds/ocean-header.png`, `keys.json`, `mods/*`.
 
-**Layout tree** (`layouts/genz.json`; root `preview: "layouts/genz-preview.svg"`, `background: "canvas"`, `terminal_padding: [14, 36]`, `divider: {width 1, color "border"}`, `titlebar: "none"`, `traffic_lights: [12, 16]`, `toast: "genz-toast"`, `colors: {chrome: "#0a0a0b"}`):
+**Layout tree** (`layouts/genz.json`; root `preview: "layouts/genz-preview.svg"`, `background: "canvas"`, `terminal_padding: [14, 36]`, `divider: {width 1, color "border"}`, `titlebar: "none"`, `traffic_lights: [12, 16]`, `toast: "genz-toast"`, `colors: {chrome: "#0a0a0b"}`, `ui_font: "Geist"`):
 
 ```
 root row
