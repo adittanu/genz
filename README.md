@@ -46,7 +46,7 @@ genz/
 │  ├─ apple-notes/   helper: notes window
 │  ├─ insights/      helper: usage analytics tab
 │  ├─ ssh-hosts/     helper: SSH host manager tab
-│  └─ pokemon-agents/ a strip where each agent roams as a pixel Pokémon: it walks and shows off moves while its agent works, hops when it needs you, celebrates when it's done, and sits about, then naps, when idle (Hide/Show on the strip folds it; Poké Ball button or ctrl-shift-y hides it; Pet or ctrl-shift-u lets one Pokémon float above the terminals)
+│  └─ pokemon-agents/ a strip where each agent roams as a pixel Pokémon (any of the 974 from Gen 1 to 9 that SpriteCollab animates; right-click one to choose, by generation or by name): it walks and shows off moves while its agent works, hops when it needs you, celebrates when it's done, and sits about, then naps, when idle (Hide/Show on the strip folds it; Poké Ball button or ctrl-shift-y hides it; Pet or ctrl-shift-u lets one Pokémon float above the terminals)
 ├─ RECIPE.md                    a brief another agent can build the layout from
 └─ preview.png
 ```
@@ -106,7 +106,7 @@ Parked agents are stored in the mod's localStorage (`parked`): title, agent, fol
 
 ## Good to know before you install
 
-- **Network:** only the Quota panel talks to a server, the 9Router URL you type in. Its password is saved as plain text in `data/9router-quota.json`.
+- **Network:** the Quota panel talks to the 9Router URL you type in; its password is saved as plain text in `data/9router-quota.json`. The Pokémon strip downloads each Pokémon's sprite sheets from GitHub (PMDCollab SpriteCollab) the first time it shows, and its picker downloads one icon sheet from play.pokemonshowdown.com.
 - **Programs it runs:** `git`, `hc`, `curl` (Quota), `claude` (only if you use the branch-naming feature). On Windows the layout and its helper mods need no POSIX tools: folders, files and waits go through Herdr's `fs` and PowerShell. `sh` is only used to reach other ssh machines.
 - **Windows notifications:** `genz-toast` compiles `notify.cs` once with .NET Framework's `csc.exe` and registers a `herdr-genz:` link for your user (`HKCU\Software\Classes\herdr-genz`); a notification click opens that link. It only ever shows an agent, so a `herdr-genz:` link a web page opens can do nothing else. Delete that key if you remove the mod.
 - **Files outside its folder:** Insights reads your Claude and Codex session logs (`~/.claude/projects`, `~/.codex/sessions`) to build usage numbers. The `projects` mod can start Claude to name branches, and writes under `data/projects/`.
@@ -128,6 +128,7 @@ Built on Herdr's `main` layout and shipped mods. The Settled idea follows T3 Cod
 - Agent baru yang belum mulai (Claude yang baru dibuka) tampil sebagai `Claude Code · oot`, dengan folder tempat terminalnya berjalan sebagai konteks, bukan nomor tab dan nama space lama.
 - Tab ikut foldernya: kalau terminal sebuah tab diam 5 detik di folder di luar space-nya (misalnya setelah `cd`), tab pindah ke space folder itu, dan space baru dibuat bila belum ada. Tab tidak dipindah saat agent-nya bekerja atau menunggu kamu. Tombol folder di header Spaces mematikannya.
 - Notifikasi Windows: saat kamu sedang di browser atau app lain (atau Herdr diminimize), agent yang selesai atau butuh kamu juga muncul sebagai notifikasi Windows, bukan cuma bunyi. Klik notifikasinya untuk kembali ke Herdr, langsung ke agent itu. Selama Herdr ada di depan, cukup toast Herdr seperti biasa.
+- Strip Pokémon sekarang memakai semua generasi (Gen 1 sampai 9, 974 Pokémon yang punya animasi jalan di SpriteCollab). Klik kanan sebuah Pokémon untuk memilih: pilih generasinya, atau cari nama atau nomornya.
 - Agent keluar dari Settled sendiri kalau bekerja lagi, butuh kamu, atau menyelesaikan giliran baru.
 - Lama idle dihitung dari stempel waktu core (`status_ms`), jadi agent yang sudah idle seminggu sebelum layout dipasang tetap terhitung seminggu.
 - Pasang: minta agent kamu, "Add the layout from https://github.com/adittanu/genz", atau salin `layouts/`, `backgrounds/` dan `mods/` ke `~/.config/herdr-app` (lihat bagian Install di atas), lalu `herdr-app do layout.switch --name genz`.

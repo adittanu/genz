@@ -1,11 +1,11 @@
 // Pokémon agents: every agent is a pixel-art Pokémon roaming a strip at the bottom of the window.
 // Working ones walk around and show off a move now and then, idle ones stroll, sit about and
 // nap, blocked ones hop and call for you, done ones celebrate, and a napper stretches on waking.
-// Click one to go to its agent; right-click to choose which of the first 151 it is.
+// Click one to go to its agent; right-click to choose which Pokémon it is (Gen 1 to 9).
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, theme, settings, run, props, shared, setShared, openOverlay, closeOverlay, nextCommand, layout } from "herdr";
-import { NAMES, COUNT, nameOf, dexNo } from "./names.js";
+import { NAMES, IDS, HAS, LAST, GENS, genOf, nameOf, dexNo } from "./names.js";
 import { loadSprite, ensureIcons, iconPath, imageMagick } from "./sprites.js";
 
 const KEY = "pokemon-agents"; // shared state: { panes: { <pane id>: <dex number> } }
@@ -82,12 +82,13 @@ function assign(list) {
   const used = new Set();
   for (const a of list) {
     const id = saved[slotOf(a)];
-    if (id >= 1 && id <= COUNT) { ids[a.address] = id; used.add(id); }
+    if (HAS.has(id)) { ids[a.address] = id; used.add(id); }
   }
   for (const a of list) {
     if (ids[a.address]) continue;
-    let id = (hash(slotOf(a)) % COUNT) + 1;
-    for (let i = 0; i < COUNT && used.has(id); i++) id = (id % COUNT) + 1;
+    let i = hash(slotOf(a)) % IDS.length;
+    for (let n = 0; n < IDS.length && used.has(IDS[i]); n++) i = (i + 1) % IDS.length;
+    const id = IDS[i];
     ids[a.address] = id;
     if (a.pane) fresh[a.pane] = id; // only remember agents that have a pane (sub-agents don't)
     used.add(id);
@@ -135,16 +136,20 @@ function poseOf(meta, mood, moving, dir, act) {
   return stand;
 }
 
-// Dex numbers whose name contains the search, or whose number starts with it ("25", "#025").
-function matches(query) {
+// The picker's list: with no search, one generation; with one, every Pokémon whose name contains
+// it or whose number starts with it ("25", "#025"), from all generations.
+function matches(query, gen) {
   const f = query.trim().toLowerCase().replace(/^#/, "");
+  const g = GENS.find((x) => x.n === gen) ?? GENS[0];
   const out = [];
-  for (let id = 1; id <= COUNT; id++) {
+  for (const id of IDS) {
+    if (!f) { if (id >= g.from && id <= g.to) out.push(id); continue; }
     const name = NAMES[id - 1].toLowerCase();
-    if (!f || name.includes(f) || String(id) === f.replace(/^0+/, "") || String(id).padStart(3, "0").startsWith(f)) out.push(id);
+    if (name.includes(f) || String(id) === f.replace(/^0+/, "") || String(id).padStart(3, "0").startsWith(f)) out.push(id);
   }
   return out;
 }
+const SHOWN_MAX = 200; // a search shows at most this many: a short one matches hundreds
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
@@ -646,18 +651,19 @@ export default class PokemonAgents extends View {
 
   initPicker(cx) {
     this.filter = "";
+    this.gen = genOf(props()?.current ?? 1);
     this.icons = "loading";
     this.input = InputState.new({ placeholder: "Search by name or number…" });
     this.input.on("change", (_e, cx) => { this.filter = this.input.value(); cx.notify(); });
     this.input.on("submit", () => {
-      const shown = matches(this.input.value());
+      const shown = matches(this.input.value(), this.gen);
       if (shown.length === 1) this.choose(shown[0]);
     });
     this.input.focus();
     cx.timer.after(300, () => this.input.focus());
     cx.spawn(async (cx) => {
       try {
-        await ensureIcons(COUNT);
+        await ensureIcons(LAST);
         this.icons = "ready";
       } catch {
         this.icons = "failed";
@@ -675,7 +681,9 @@ export default class PokemonAgents extends View {
   renderPicker(cx) {
     const t = theme();
     const p = props() ?? {};
-    const shown = matches(this.filter);
+    const searching = this.filter.trim() !== "";
+    const found = matches(this.filter, this.gen);
+    const shown = found.slice(0, SHOWN_MAX);
     return v_flex()
       .id("pokemon-picker")
       .size_full()
@@ -696,10 +704,29 @@ export default class PokemonAgents extends View {
         Input.new(this.input).h(34).flex_none().px(10).rounded(8).border_1().border_color(t.accent)
           .bg(t.background).text_size(12.5).text_color(t.foreground),
       )
+      .child(
+        h_flex().gap(6).flex_none().children(GENS.map((g) => {
+          const on = !searching && g.n === this.gen;
+          return div()
+            .id(`gen-${g.n}`)
+            .px(9).py(4).rounded(6).border_1()
+            .border_color(on ? t.accent : t.border)
+            .bg(on ? t.selected : "#00000000")
+            .text_size(11.5).text_color(on ? t.foreground : t.muted)
+            .cursor_pointer()
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => { this.gen = g.n; this.filter = ""; this.input.set_value(""); cx.notify(); })
+            .child(`Gen ${g.n}`);
+        })),
+      )
+      .when(searching, (el) => el.child(div().text_size(11).text_color(t.muted).child(
+        found.length === 0 ? "No Pokémon by that name or number."
+          : found.length > shown.length ? `${found.length} found, showing the first ${shown.length}: type more of the name.`
+          : `${found.length} found in all generations.`)))
       .when(this.icons === "failed", (el) =>
         el.child(div().text_size(11).text_color(t.muted).child("Couldn't download the icons; names only.")))
       .child(
-        div().flex_1().min_h(0).overflow_y_scrollbar().child(
+        div().id(searching ? "grid-search" : `grid-${this.gen}`).flex_1().min_h(0).overflow_y_scrollbar().child(
           h_flex().flex_wrap().gap(6).children(
             shown.map((id) => {
               const current = id === p.current;

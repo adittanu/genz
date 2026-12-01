@@ -1,5 +1,5 @@
 // Fetches and prepares the art. Nothing Pokémon ships with this mod: on first use it
-// downloads sprite sheets from PMDCollab's SpriteCollab and menu icons from PokeAPI into
+// downloads sprite sheets from PMDCollab's SpriteCollab and the menu icons from Pokémon Showdown into
 // ~/.config/herdr-app/data/pokemon-agents/, and cuts them into GIFs with ImageMagick.
 // Besides walking, standing and sleeping, each Pokémon gets the extras its sheet has: a hop
 // (needs you), a little celebration (done), waking up, and a few moves and idle bits.
@@ -9,7 +9,10 @@ import * as fs from "fs/promises";
 export const DATA_REL = "data/pokemon-agents";
 const DATA = `${appHome()}/${DATA_REL}`;
 const PMD = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite";
-const ICONS = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/versions/generation-vii/icons";
+// One sheet of 40x30 menu icons, 12 to a row, tile n (row by row from 0) is dex number n: every
+// generation in one download, in one pixel style.
+const ICON_SHEET = "https://play.pokemonshowdown.com/sprites/pokemonicons-sheet.png";
+const ICON_VERSION = 2; // 1 was PokeAPI's Gen 7 icons, for the first 151 only
 // Bump when the GIF recipe changes, so old caches are rebuilt. 2: the extras below.
 const VERSION = 2;
 
@@ -197,22 +200,23 @@ async function buildSprite(id) {
   return meta;
 }
 
-// The picker's menu icons (40x30, doubled when ImageMagick is there). One download for all 151.
+// The picker's menu icons, 80x60 (the sheet's 40x30 doubled): one download and one ImageMagick
+// run cut them all. `last` is the highest dex number; the tiles after it are other forms.
 export const iconPath = (id) => `${DATA_REL}/icons/${id}.png`;
 
-export async function ensureIcons(count) {
+export async function ensureIcons(last) {
   const dir = `${DATA}/icons`;
-  const marker = `${dir}/ready`;
-  if (await fs.exists(marker).catch(() => false)) return;
+  const marker = `${dir}/ready-${ICON_VERSION}`;
+  if (await have(marker)) return;
   await fs.mkdir(dir, { recursive: true });
-  const pairs = [];
-  for (let id = 1; id <= count; id++) pairs.push([`${dir}/${id}.png`, `${ICONS}/${id}.png`]);
-  const args = ["-sfL", "--retry", "2", "--connect-timeout", "10", "--parallel", "--parallel-max", "16"];
-  for (const [file, url] of pairs) args.push("-o", file, url);
-  const r = await exec("curl", args);
-  if (r.code !== 0) throw new Error(`icon download failed (curl ${r.code})`);
-  if (await imageMagick()) {
-    await im("mogrify", ["-scale", "200%", ...pairs.map(([file]) => file)]).catch(() => null);
+  const sheet = `${dir}/sheet.png`;
+  await curl([[sheet, ICON_SHEET]]);
+  await im("convert", [sheet, "-crop", "40x30", "+repage", "-scale", "200%", "-scene", "0", `${dir}/%d.png`]);
+  for (const f of await fs.readdir(dir)) {
+    const m = /^(\d+)\.png$/.exec(f);
+    if (m && (Number(m[1]) < 1 || Number(m[1]) > last)) await fs.unlink(`${dir}/${f}`).catch(() => {});
   }
+  await fs.unlink(sheet).catch(() => {});
+  await fs.unlink(`${dir}/ready`).catch(() => {});
   await fs.writeFile(marker, String(Date.now()));
 }
