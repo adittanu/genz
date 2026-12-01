@@ -822,7 +822,13 @@ export default class PokemonAgents extends View {
           .child(div().text_size(12).text_color(t.muted).child("Every Pokémon your agents have had. Right-click one on the strip to choose another.")))
         .child(h_flex().gap(10).items_center().text_size(12.5)
           .child(div().text_color(t.foreground).font_semibold().child(`${caught} / ${IDS.length} met`))
-          .when(shinies > 0, (el) => el.child(div().text_color(GOLD).child(`✦ ${shinies} shiny`)))))
+          .when(shinies > 0, (el) => el.child(div().text_color(GOLD).child(`✦ ${shinies} shiny`)))
+          // Opened as a window (an overlay) rather than a tab: it closes from here.
+          .when(Boolean(props()?.overlay), (el) => el.child(div().id("dex-close").size(24).flex_none().flex().items_center().justify_center()
+            .rounded(6).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close")
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => { cx.stop_propagation(); closeOverlay(props().overlay); })
+            .child(svg("mods/pokemon-agents/x.svg").size(13))))))
       .child(div().h(6).flex_none().rounded(3).bg(t.raised).overflow_hidden()
         .child(div().h_full().rounded(3).bg(t.accent).w(`${Math.max(caught ? 1 : 0, Math.round((caught / IDS.length) * 1000) / 10)}%`)))
       .child(h_flex().gap(6).flex_none().flex_wrap().children(GENS.map((x) => {
