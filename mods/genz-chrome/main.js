@@ -1,7 +1,7 @@
 // Sidebar chrome: the brand row (over the layout's gradient) and the footer.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout } from "herdr";
+import { theme, run, props, window, shared, setShared, updates, layout, agents, setWindowTitle } from "herdr";
 
 const ICON = (n) => `mods/workspace-chrome/${n}.svg`;
 
@@ -27,6 +27,21 @@ function fitFooter(collapsed) {
   if (footerAsked === want) return;
   footerAsked = want;
   run("layout.resize", { id: "sidebar-footer", px: want });
+}
+
+// genz: the OS window's title counts the agents waiting on you, so Alt-Tab and the taskbar's
+// preview show it while another app is in front: "Herdr · 2 need you · 1 done". Plain "Herdr"
+// (null) when none. Set from the brand row's render, only when it changes.
+let titleSet;
+function syncTitle() {
+  const list = agents();
+  const need = list.filter((a) => a.status === "blocked").length;
+  const done = list.filter((a) => a.status === "done").length;
+  const parts = [need && `${need} need${need === 1 ? "s" : ""} you`, done && `${done} done`].filter(Boolean);
+  const title = parts.length ? `Herdr · ${parts.join(" · ")}` : null;
+  if (title === titleSet) return;
+  titleSet = title;
+  setWindowTitle(title);
 }
 
 function toggleSidebar() {
@@ -64,6 +79,7 @@ export default class WorkspaceChrome extends View {
         .when(!collapsed, el => el.child(div().flex_1()))
         .child(settings);
     }
+    syncTitle();
     // No background: the layout paints the brand block's gradient.
     return h_flex().size_full().pl(collapsed ? 6 : 14).pr(10).gap(4).items_center().text_size(14)
       .when(window()?.platform === "macos" && !collapsed, el => el.pl(76))

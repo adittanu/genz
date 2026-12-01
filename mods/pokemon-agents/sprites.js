@@ -13,8 +13,8 @@ const PMD = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/spr
 // generation in one download, in one pixel style.
 const ICON_SHEET = "https://play.pokemonshowdown.com/sprites/pokemonicons-sheet.png";
 const ICON_VERSION = 2; // 1 was PokeAPI's Gen 7 icons, for the first 151 only
-// Bump when the GIF recipe changes, so old caches are rebuilt. 2: the extras below.
-const VERSION = 2;
+// Bump when the GIF recipe changes, so old caches are rebuilt. 2: the extras below. 3: hurt, down.
+const VERSION = 3;
 
 // PMD sheets have one row per facing: 0 down, 1 down-right, 2 right, 3 up-right,
 // 4 up, 5 up-left, 6 left, 7 down-left. Walk sideways, stand facing the viewer.
@@ -35,6 +35,10 @@ const CUTS = [
   ["sit", ["Sit"], 0, 45], // idle bits, now and then while its agent idles
   ["lookup", ["LookUp"], 0, 45],
   ["eat", ["Eat"], 0, 45],
+  // Its agent hit an error: it falls over once (Faint, else Hurt), then lies there (down) until
+  // the agent moves on. One without Laying sits; one without either stands.
+  ["hurt", ["Faint", "Hurt", "Pain"], 0, 60],
+  ["down", ["Laying", "Sit"], 0],
 ];
 // Walking, standing and sleeping must work; the extras may be missing.
 const BASE = new Set(["walkR", "walkL", "idleR", "idleL", "sleep"]);
@@ -132,17 +136,21 @@ async function cut(sheet, dims, anim, row, scale, out, hold = 0) {
 const have = (file) => fs.exists(file).catch(() => false);
 
 // The strip and the pet can ask for the same Pokémon at once: build it only once.
+// `shiny` takes SpriteCollab's shiny colors (form 0000, variant 0001); it rejects when the
+// Pokémon has none, and the caller falls back to the usual colors.
 const building = new Map();
-export function loadSprite(id) {
-  if (!building.has(id)) building.set(id, buildSprite(id).finally(() => building.delete(id)));
-  return building.get(id);
+export function loadSprite(id, shiny = false) {
+  const key = `${id}${shiny ? "s" : ""}`;
+  if (!building.has(key)) building.set(key, buildSprite(id, shiny).finally(() => building.delete(key)));
+  return building.get(key);
 }
 
 // Builds (once) and returns the sprite set for a Pokémon: { walkR, walkL, idleR, idleL, sleep }
-// and whichever extras it has (hop, cheer, wake, charge, attack, sit, lookup, eat), each
+// and whichever extras it has (hop, cheer, wake, charge, attack, sit, lookup, eat, hurt, down), each
 // { path, w, h, box, ms, play }. Cached on disk; meta.json is written last and marks it done.
-async function buildSprite(id) {
-  const dir = `${DATA}/sprites/${pad(id)}`;
+async function buildSprite(id, shiny) {
+  const name = `${pad(id)}${shiny ? "-shiny" : ""}`;
+  const dir = `${DATA}/sprites/${name}`;
   const metaFile = `${dir}/meta.json`;
   if (await fs.exists(metaFile).catch(() => false)) {
     try {
@@ -151,7 +159,7 @@ async function buildSprite(id) {
     } catch {}
   }
   await fs.mkdir(dir, { recursive: true });
-  const base = `${PMD}/${pad(id)}`;
+  const base = `${PMD}/${pad(id)}${shiny ? "/0000/0001" : ""}`;
   // A rebuild after a recipe change reuses what was downloaded before.
   if (!(await have(`${dir}/AnimData.xml`))) await curl([[`${dir}/AnimData.xml`, `${base}/AnimData.xml`]]);
   const anims = parseAnims(await fs.readFile(`${dir}/AnimData.xml`, "utf8"));
@@ -186,12 +194,12 @@ async function buildSprite(id) {
   for (const p of plan) if (BASE.has(p.key) && !dims[p.anim.name]) throw new Error(`could not get the ${p.anim.name} sheet`);
   // Big Pokémon (Onix, Gyarados...) have big frames: draw those at 1x.
   const scale = walk.fh > 64 ? 1 : 2;
-  const meta = { version: VERSION, id, scale };
+  const meta = { version: VERSION, id, shiny, scale };
   await Promise.all(plan.filter((p) => dims[p.anim.name]).map(async (p) => {
     const file = `${p.key}.gif`;
     try {
       const size = await cut(sheet(p), dims[p.anim.name], p.anim, p.row, scale, `${dir}/${file}`, p.hold);
-      meta[p.key] = { path: `${DATA_REL}/sprites/${pad(id)}/${file}`, ...size };
+      meta[p.key] = { path: `${DATA_REL}/sprites/${name}/${file}`, ...size };
     } catch (e) {
       if (BASE.has(p.key)) throw e; // an extra that won't cut is simply left out
     }

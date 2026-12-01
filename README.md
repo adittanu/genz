@@ -21,6 +21,7 @@
 - **Spaces with worktrees.** Colored avatars, repo and branch tails (`↑2 ↓1`), worktrees nested under their repo, machine groups when you use ssh machines.
 - **A calm tab bar.** It shows the tab you're on and the tabs that need you; the rest fold into a `+N` list. You go between agents from the sidebar, where every one already has a card.
 - **Windows notifications while you're elsewhere.** Herdr plays a sound and shows a toast inside its window when an agent finishes or needs you. While another app is in front (or Herdr is minimized), `genz-toast` also hands that alert to Windows, so it pops up over your browser and waits in the Action Center. Clicking it brings Herdr forward on that agent. Inside the window nothing changes.
+- **Alerts that say what happened.** The toast (in the window and in Windows) shows the start of the agent's last answer, or the question it waits on, instead of the space and terminal. While Herdr is behind another app its taskbar button also flashes until you come back, and the window title counts what waits for you (`Herdr · 2 need you · 1 done`), so Alt-Tab shows it too.
 - **One name per agent.** Tabs name themselves after the agent's session title and keep following it (never touching tabs you named), and the agent's card and Pokémon use that same name.
 - **Pane headers on hover.** The `Claude Code · folder` header with split, zoom and close shows only while the pointer is on the pane.
 - **Tool buttons.** Files, Changes, Quota, SSH, Insights and Poké Ball folded behind one chevron (only the ones that are on show until you unfold them).
@@ -46,7 +47,7 @@ genz/
 │  ├─ apple-notes/   helper: notes window
 │  ├─ insights/      helper: usage analytics tab
 │  ├─ ssh-hosts/     helper: SSH host manager tab
-│  └─ pokemon-agents/ a strip where each agent roams as a pixel Pokémon (any of the 974 from Gen 1 to 9 that SpriteCollab animates; right-click one to choose, by generation or by name): it walks and shows off moves while its agent works, hops when it needs you, celebrates when it's done, and sits about, then naps, when idle (Hide/Show on the strip folds it; Poké Ball button or ctrl-shift-y hides it; Pet or ctrl-shift-u lets one Pokémon float above the terminals)
+│  └─ pokemon-agents/ a strip where each agent roams as a pixel Pokémon (any of the 974 from Gen 1 to 9 that SpriteCollab animates; right-click one to choose, by generation or by name; it gains two levels for every turn its agent finishes and evolves at the right level, one in a hundred is shiny, and it falls over when its agent hits an error): it walks and shows off moves while its agent works, hops when it needs you, celebrates when it's done, and sits about, then naps, when idle (Hide/Show on the strip folds it; Poké Ball button or ctrl-shift-y hides it; Pet or ctrl-shift-u lets one Pokémon float above the terminals)
 ├─ RECIPE.md                    a brief another agent can build the layout from
 └─ preview.png
 ```
@@ -129,6 +130,8 @@ Built on Herdr's `main` layout and shipped mods. The Settled idea follows T3 Cod
 - Tab ikut foldernya: kalau terminal sebuah tab diam 5 detik di folder di luar space-nya (misalnya setelah `cd`), tab pindah ke space folder itu, dan space baru dibuat bila belum ada. Tab tidak dipindah saat agent-nya bekerja atau menunggu kamu. Tombol folder di header Spaces mematikannya.
 - Notifikasi Windows: saat kamu sedang di browser atau app lain (atau Herdr diminimize), agent yang selesai atau butuh kamu juga muncul sebagai notifikasi Windows, bukan cuma bunyi. Klik notifikasinya untuk kembali ke Herdr, langsung ke agent itu. Selama Herdr ada di depan, cukup toast Herdr seperti biasa.
 - Strip Pokémon sekarang memakai semua generasi (Gen 1 sampai 9, 974 Pokémon yang punya animasi jalan di SpriteCollab). Klik kanan sebuah Pokémon untuk memilih: pilih generasinya, atau cari nama atau nomornya.
+- Notifikasi sekarang berisi awal jawaban terakhir agent (atau pertanyaan yang ditunggunya), bukan cuma nama space. Selama Herdr di belakang app lain, tombol Herdr di taskbar berkedip sampai kamu kembali, dan judul window-nya menghitung agent yang menunggu (`Herdr · 2 need you · 1 done`).
+- Pokémon ikut tumbuh: tiap giliran agent selesai menambah 2 level, dan di level yang pas ia berevolusi (Charmander di Lv 16, Charmeleon di Lv 36). Satu dari seratus muncul shiny. Kalau agent-nya error, Pokémon-nya jatuh dan rebahan sampai agent jalan lagi.
 - Agent keluar dari Settled sendiri kalau bekerja lagi, butuh kamu, atau menyelesaikan giliran baru.
 - Lama idle dihitung dari stempel waktu core (`status_ms`), jadi agent yang sudah idle seminggu sebelum layout dipasang tetap terhitung seminggu.
 - Pasang: minta agent kamu, "Add the layout from https://github.com/adittanu/genz", atau salin `layouts/`, `backgrounds/` dan `mods/` ke `~/.config/herdr-app` (lihat bagian Install di atas), lalu `herdr-app do layout.switch --name genz`.

@@ -2,13 +2,23 @@
 // Working ones walk around and show off a move now and then, idle ones stroll, sit about and
 // nap, blocked ones hop and call for you, done ones celebrate, and a napper stretches on waking.
 // Click one to go to its agent; right-click to choose which Pokémon it is (Gen 1 to 9).
+// It grows with its agent: every finished turn is two levels, and at the right level it evolves
+// (Charmander at 16, Charmeleon at 36). One in a hundred comes shiny. An agent that hits an error
+// knocks its Pokémon over until it moves on.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { agents, spaces, theme, settings, run, props, shared, setShared, openOverlay, closeOverlay, nextCommand, layout } from "herdr";
+import { agents, terminals, spaces, theme, settings, run, props, shared, setShared, openOverlay, closeOverlay, nextCommand, layout, notify } from "herdr";
 import { NAMES, IDS, HAS, LAST, GENS, genOf, nameOf, dexNo } from "./names.js";
 import { loadSprite, ensureIcons, iconPath, imageMagick } from "./sprites.js";
+import { EVOS } from "./evos.js";
 
-const KEY = "pokemon-agents"; // shared state: { panes: { <pane id>: <dex number> } }
+// Shared state: { panes: { <pane id>: <dex number> }, xp: { <pane id>: { from: <turn>, t: <terminal> } },
+// shiny: { <pane id>: true | false } }.
+const KEY = "pokemon-agents";
+const LV_START = 5; // a new Pokémon's level
+const LV_PER_TURN = 2; // levels per turn its agent finishes
+const SHINY_CHANCE = 1 / 100; // rolled once per agent, the first time it shows
+const EVOLVE_MS = 2600; // the old and new forms flicker this long
 const SLOT = 128; // width of one Pokémon's column (sprite + name tag)
 const LABEL_H = 18; // name tag under the feet
 const FEET = 24; // ground line, px above the strip's bottom
@@ -17,6 +27,8 @@ const SLEEP_AFTER = 30 * 1000; // idle this long: fall asleep
 // Now and then a Pokémon does a one-off: a move while its agent works, a little idle bit while
 // it idles (sprites.js cuts; one a Pokémon lacks is skipped).
 const ACTS = { working: ["charge", "attack"], idle: ["sit", "lookup", "eat"] };
+// Moods a Pokémon may evolve in: not while it calls you, has fallen over or naps.
+const CAN_EVOLVE = new Set(["working", "idle", "done"]);
 const ACT_CHANCE = { working: 0.5, idle: 0.35 }; // per stop on the strip
 const BAR_H = 26; // the strip folded down to one slim row
 const FOLDED = "folded"; // localStorage: "1" while folded
@@ -56,17 +68,52 @@ function findNode(node, id) {
   return null;
 }
 
-function savedPicks() {
-  const s = shared(KEY);
-  return s && typeof s === "object" && s.panes && typeof s.panes === "object" ? s.panes : {};
+const obj = (v) => (v && typeof v === "object" ? v : {});
+function state() {
+  const s = obj(shared(KEY));
+  return { panes: obj(s.panes), xp: obj(s.xp), shiny: obj(s.shiny) };
+}
+const savedPicks = () => state().panes;
+
+// Merges { panes, xp, shiny } updates into the shared state; forgets the oldest panes past 300.
+function saveState(update) {
+  const s = state();
+  const next = {
+    panes: { ...s.panes, ...obj(update.panes) },
+    xp: { ...s.xp, ...obj(update.xp) },
+    shiny: { ...s.shiny, ...obj(update.shiny) },
+  };
+  const keys = Object.keys(next.panes);
+  for (let i = 0; i < keys.length - 300; i++) delete next.panes[keys[i]];
+  for (const m of [next.xp, next.shiny]) for (const k of Object.keys(m)) if (!(k in next.panes)) delete m[k];
+  setShared(KEY, next);
 }
 
-function savePicks(update) {
-  const next = { ...savedPicks(), ...update };
-  const keys = Object.keys(next);
-  for (let i = 0; i < keys.length - 300; i++) delete next[keys[i]]; // forget the oldest panes
-  setShared(KEY, { panes: next });
+// Each terminal's turn count (how many turns its agent has finished).
+function turnsNow() {
+  const out = {};
+  for (const t of terminals()) out[t.address] = Number(t.turn) || 0;
+  return out;
 }
+
+// A Pokémon's level: LV_START when it came, two more for every turn its agent finished since.
+function levelOf(a, turns, xp = state().xp) {
+  const x = xp[slotOf(a)];
+  if (!x || x.t !== a.address) return LV_START;
+  return Math.min(100, LV_START + LV_PER_TURN * Math.max(0, (turns[a.address] ?? 0) - x.from));
+}
+
+// What this agent's Pokémon evolves into next, and at which level: the same choice every time
+// for a Pokémon with several (Eevee), or null.
+function nextForm(slot, id) {
+  const options = EVOS[id];
+  if (!options?.length) return null;
+  const [into, level] = options[hash(`${slot}:${id}`) % options.length];
+  return { into, level };
+}
+
+const isShiny = (a) => state().shiny[slotOf(a)] === true;
+const star = (a) => (isShiny(a) ? "✦ " : "");
 
 function hash(s) {
   let h = 2166136261;
@@ -108,8 +155,15 @@ function tagOf(a, tabs) {
   return a.space_name || a.tab_name || a.address;
 }
 
+// Terminals whose agent reported an error. Herdr lists those agents as blocked; only the
+// terminal's own status says "error".
+function erroredNow() {
+  return new Set(terminals().filter((t) => t.status === "error").map((t) => t.address));
+}
+
 // What the Pokémon is doing: walks while working, strolls while idle, sleeps when idle long.
-function moodOf(a, tabs, now) {
+function moodOf(a, tabs, now, errs = erroredNow()) {
+  if (errs.has(a.address)) return "error";
   if (a.status === "blocked") return "blocked";
   if (a.status === "done") return "done";
   if (a.status === "working") return "working";
@@ -129,6 +183,7 @@ function pickAct(meta, mood) {
 function poseOf(meta, mood, moving, dir, act) {
   const stand = dir === "l" ? meta.idleL : meta.idleR;
   if (act && meta[act]) return meta[act];
+  if (mood === "error") return meta.down ?? stand;
   if (mood === "sleep") return meta.sleep;
   if (mood === "blocked") return meta.hop ?? stand;
   if (mood === "done") return meta.cheer ?? stand;
@@ -168,7 +223,8 @@ export default class PokemonAgents extends View {
     // A pet that was out comes back with the strip (start, or a switch back to this layout).
     if (petOut()) setPet(true);
     this.mons = {}; // address -> { x, from, target, dir, moving, start, dur, pauseUntil, mood }
-    this.sprites = {}; // dex number -> meta | "loading" | { error }
+    this.sprites = {}; // sprite key ("25", or "25s" shiny) -> meta | "loading" | { error }
+    this.noShiny = new Set(); // dex numbers with no shiny sheet: those use the usual colors
     this.hover = null;
     this.magick = null; // null: not checked yet
     cx.spawn(async (cx) => {
@@ -189,20 +245,68 @@ export default class PokemonAgents extends View {
     });
   }
 
-  // Loads one Pokémon's sprites in the background; a failed one retries after a minute.
-  want(id, cx) {
-    const cur = this.sprites[id];
+  // The sprite key for an agent's Pokémon: "25", or "25s" when it is shiny and has a shiny sheet.
+  keyOf(a, id) {
+    return isShiny(a) && !this.noShiny.has(id) ? `${id}s` : String(id);
+  }
+
+  // Loads one Pokémon's sprites in the background; a failed one retries after a minute. A shiny
+  // one that fails falls back to the usual colors for this session.
+  want(key, cx) {
+    const cur = this.sprites[key];
     if (cur === "loading" || (cur && !cur.error)) return;
     if (cur?.error && Date.now() - cur.at < 60000) return;
-    this.sprites[id] = "loading";
+    this.sprites[key] = "loading";
+    const id = parseInt(key, 10);
+    const shiny = key.endsWith("s");
     cx.spawn(async (cx) => {
       try {
-        this.sprites[id] = await loadSprite(id);
+        this.sprites[key] = await loadSprite(id, shiny);
       } catch (e) {
-        this.sprites[id] = { error: String(e?.message ?? e), at: Date.now() };
+        this.sprites[key] = { error: String(e?.message ?? e), at: Date.now() };
+        if (shiny) this.noShiny.add(id);
       }
       cx.notify();
     });
+  }
+
+  // New agents: their Pokémon, a level count from their current turn and a shiny roll. A pane
+  // whose terminal changed (or whose count went back) starts again at LV_START.
+  remember(list, fresh, tabs) {
+    const s = state();
+    const turns = turnsNow();
+    const update = { panes: fresh, xp: {}, shiny: {} };
+    let any = Object.keys(fresh).length > 0;
+    for (const a of list) {
+      if (!a.pane) continue;
+      const turn = turns[a.address] ?? 0;
+      const x = s.xp[a.pane];
+      if (!x || x.t !== a.address || turn < x.from) { update.xp[a.pane] = { from: turn, t: a.address }; any = true; }
+      if (typeof s.shiny[a.pane] !== "boolean") {
+        const lucky = Math.random() < SHINY_CHANCE;
+        update.shiny[a.pane] = lucky;
+        any = true;
+        const id = fresh[a.pane] ?? s.panes[a.pane];
+        if (lucky && id) notify({ title: `✦ A shiny ${nameOf(id)} appeared!`, body: tagOf(a, tabs), level: "success" });
+      }
+    }
+    if (any) saveState(update);
+  }
+
+  // Evolves a Pokémon whose level reached its next form, once that form's sprites are loaded:
+  // the two forms flicker for EVOLVE_MS while it stands still, then the new one stays.
+  evolve(a, id, m, mood, now, turns, tabs, cx) {
+    if (!a.pane || !this.magick || !CAN_EVOLVE.has(mood) || m.moving || m.act || m.evo) return false;
+    const next = nextForm(a.pane, id);
+    if (!next || levelOf(a, turns) < next.level) return false;
+    const key = this.keyOf(a, next.into);
+    this.want(key, cx);
+    if (!this.sprites[key]?.walkR) return false;
+    m.evo = { from: this.keyOf(a, id), until: now + EVOLVE_MS };
+    m.pauseUntil = Math.max(m.pauseUntil ?? 0, m.evo.until + 600);
+    saveState({ panes: { [a.pane]: next.into } });
+    notify({ title: `${star(a)}${nameOf(id)} evolved into ${nameOf(next.into)}!`, body: tagOf(a, tabs), level: "success" });
+    return true;
   }
 
   tick(cx) {
@@ -211,8 +315,10 @@ export default class PokemonAgents extends View {
     const list = agents();
     const tabs = tabsById();
     const { ids, fresh } = assign(list);
-    if (Object.keys(fresh).length) savePicks(fresh); // keeps new agents' Pokémon stable
-    if (this.magick) for (const id of new Set(Object.values(ids))) this.want(id, cx);
+    this.remember(list, fresh, tabs); // keeps new agents' Pokémon stable, with a level and a shiny roll
+    if (this.magick) for (const a of list) this.want(this.keyOf(a, ids[a.address]), cx);
+    const turns = turnsNow();
+    const errs = erroredNow();
 
     const lo = SLOT / 2;
     const hi = Math.max(lo, this.width - SLOT / 2);
@@ -226,17 +332,21 @@ export default class PokemonAgents extends View {
         m = this.mons[a.address] = { x, from: x, target: x, dir: Math.random() < 0.5 ? "l" : "r", moving: false, start: 0, dur: 0, pauseUntil: now + rand(300, 2500), mood: null };
         changed = true;
       }
-      const mood = moodOf(a, tabs, now);
-      const meta = this.sprites[ids[a.address]];
+      const mood = moodOf(a, tabs, now, errs);
+      const meta = this.sprites[this.keyOf(a, ids[a.address])];
       if (mood !== m.mood) {
-        // Woken from a nap: it stretches (Wake) before anything else, if it can.
+        // Woken from a nap: it stretches (Wake) before anything else, if it can. An error knocks
+        // it over (hurt) before it lies down.
         const woke = m.mood === "sleep";
         m.mood = mood;
         m.act = null;
-        if (woke) this.startAct(m, "wake", meta, now);
+        if (mood === "error") this.startAct(m, "hurt", meta, now);
+        else if (woke) this.startAct(m, "wake", meta, now);
         changed = true;
       }
       if (m.act && now >= m.act.until) { m.act = null; changed = true; }
+      if (m.evo && now >= m.evo.until) { m.evo = null; changed = true; }
+      if (this.evolve(a, ids[a.address], m, mood, now, turns, tabs, cx)) changed = true;
       if (m.moving) {
         const f = clamp((now - m.start) / m.dur, 0, 1);
         if (m.target < lo || m.target > hi) {
@@ -296,7 +406,7 @@ export default class PokemonAgents extends View {
       kind: "dialog",
       width: 640,
       height: 560,
-      props: { picker: true, slot: slotOf(a), current: id, tag },
+      props: { picker: true, slot: slotOf(a), current: id, tag, address: a.address, turn: turnsNow()[a.address] ?? 0 },
     });
   }
 
@@ -355,6 +465,7 @@ export default class PokemonAgents extends View {
       return;
     }
     this.sprites = {};
+    this.noShiny = new Set();
     this.hover = false;
     this.magick = null;
     cx.spawn(async (cx) => {
@@ -371,15 +482,17 @@ export default class PokemonAgents extends View {
       const list = agents();
       const a = petAgent(list);
       const id = a ? assign(list).ids[a.address] : 25;
-      if (this.magick) this.want(id, cx);
-      const meta = this.sprites[id];
+      const key = a ? this.keyOf(a, id) : "25";
+      if (this.magick) this.want(key, cx);
+      const meta = this.sprites[key];
       const mood = a ? moodOf(a, tabsById(), now) : "sleep";
       if (mood !== this.prevMood) {
-        // Woken from a nap: it stretches (Wake) first, if it can.
+        // Woken from a nap: it stretches (Wake) first, if it can. An error knocks it over.
         const woke = this.prevMood === "sleep";
         this.prevMood = mood;
         this.act = null;
-        if (woke) this.playAct("wake", meta, cx);
+        if (mood === "error") this.playAct("hurt", meta, cx);
+        else if (woke) this.playAct("wake", meta, cx);
         this.nextAct = now + rand(4000, 9000);
       } else if (!this.act && !this.hover && now >= this.nextAct) {
         // Now and then: a move while its agent works, a little idle bit while it idles.
@@ -413,7 +526,7 @@ export default class PokemonAgents extends View {
     const id = a ? assign(list).ids[a.address] : 25; // no agents: Pikachu keeps you company
     const mood = a ? moodOf(a, tabs, Date.now()) : "sleep";
     this.mood = mood;
-    const meta = this.sprites[id];
+    const meta = this.sprites[a ? this.keyOf(a, id) : "25"];
     const calling = list.filter((x) => x.status === "blocked").length;
     const go = () => a && (a.pane ? run("pane.focus", { pane: a.pane }) : run("agent.focus", { terminal: a.address }));
 
@@ -445,10 +558,11 @@ export default class PokemonAgents extends View {
       mood === "blocked" ? div().px(7).rounded(8).bg(t.blocked).text_color("#ffffff").font_bold().child(calling > 1 ? `! ${calling}` : "!")
           .loop("opacity", { from: 0.7, to: 1, period: 900 })
       : mood === "done" ? div().px(7).rounded(8).bg(t.done).text_color("#ffffff").font_bold().child("✓")
+      : mood === "error" ? div().px(7).rounded(8).bg(t.blocked).text_color("#ffffff").font_bold().child("✕")
       : mood === "sleep" ? div().text_color(t.muted).frames(["z", "zZ", "zZz", "zZ"], 700)
       : null;
 
-    const label = a ? (this.hover ? `${nameOf(id)} · ${tagOf(a, tabs)}` : tagOf(a, tabs)) : "No agents yet";
+    const label = a ? (this.hover ? `${star(a)}${nameOf(id)} Lv ${levelOf(a, turnsNow())} · ${tagOf(a, tabs)}` : tagOf(a, tabs)) : "No agents yet";
     return div().id("pokemon-pet").relative().w(PET_W).h(PET_H).cursor_pointer()
       .on_hover((h, cx) => { if (h !== this.hover) { this.hover = h; cx.notify(); } })
       // Press and drag moves the pet; a double-click goes to its agent.
@@ -507,6 +621,8 @@ export default class PokemonAgents extends View {
     const list = agents();
     const tabs = tabsById();
     const { ids } = assign(list);
+    const turns = turnsNow();
+    const xp = state().xp;
     const ground = this.height - FEET;
 
     const root = div()
@@ -559,7 +675,7 @@ export default class PokemonAgents extends View {
       const m = this.mons[a.address];
       const f = m?.moving ? clamp((now - m.start) / m.dur, 0, 1) : 1;
       const cx0 = m ? m.from + ((m.moving ? m.target : m.x) - m.from) * f : this.width / 2;
-      const text = this.hover === a.address ? `${nameOf(ids[a.address])} · ${tagOf(a, tabs)}` : tagOf(a, tabs);
+      const text = this.hover === a.address ? `${star(a)}${nameOf(ids[a.address])} Lv ${levelOf(a, turns, xp)} · ${tagOf(a, tabs)}` : tagOf(a, tabs);
       const half = Math.min(SLOT - 8, text.length * 6 + 18) / 2;
       if (placed.every(([l, r]) => cx0 + half + 6 < l || cx0 - half - 6 > r)) {
         placed.push([cx0 - half, cx0 + half]);
@@ -570,14 +686,27 @@ export default class PokemonAgents extends View {
       const id = ids[a.address];
       const m = this.mons[a.address] ?? { x: this.width / 2, target: this.width / 2, dir: "r", moving: false, dur: 0 };
       const mood = m.mood ?? moodOf(a, tabs, now);
-      const meta = this.sprites[id];
+      const meta = this.sprites[this.keyOf(a, id)];
       const tag = tagOf(a, tabs);
       const hovered = this.hover === a.address;
       const x = m.moving ? m.target : m.x;
 
       let body;
       let headY = ground - 40;
-      if (meta && meta.walkR) {
+      const before = m.evo && now < m.evo.until ? this.sprites[m.evo.from] : null;
+      if (meta && meta.walkR && before?.walkR) {
+        // Evolving: the old and the new form flicker in turn, both standing, until the new one stays.
+        const pose = (s, from, to) => div().absolute().left(0).top(0).w(SLOT).h_full()
+          .loop("opacity", { from, to, period: 420 })
+          .child(image(s.path).absolute()
+            .left(SLOT / 2 - (s.box.x + s.box.w / 2)).top(ground - (s.box.y + s.box.h)).w(s.w).h(s.h));
+        const was = m.dir === "l" ? before.idleL : before.idleR;
+        const grown = m.dir === "l" ? meta.idleL : meta.idleR;
+        headY = ground - Math.max(was.box.h, grown.box.h);
+        body = div().id(`evo-${a.address}-${m.evo.until}`)
+          .child(pose(was, 1, 0))
+          .child(pose(grown, 0, 1));
+      } else if (meta && meta.walkR) {
         const s = poseOf(meta, mood, m.moving, m.dir, m.act?.key);
         // Stand the sprite's visible feet on the ground line, centered on its visible body.
         const left = SLOT / 2 - (s.box.x + s.box.w / 2);
@@ -602,13 +731,15 @@ export default class PokemonAgents extends View {
       }
 
       const bubble =
-        mood === "blocked" ? div().px(6).rounded(7).bg(t.blocked).text_color("#ffffff").font_bold().child("!")
+        before ? div().text_color(t.foreground).frames(["✦", "✧", "✦ ✧", "✧ ✦"], 300)
+        : mood === "blocked" ? div().px(6).rounded(7).bg(t.blocked).text_color("#ffffff").font_bold().child("!")
             .loop("opacity", { from: 0.7, to: 1, period: 900 })
         : mood === "done" ? div().px(6).rounded(7).bg(t.done).text_color("#ffffff").font_bold().child("✓")
+        : mood === "error" ? div().px(6).rounded(7).bg(t.blocked).text_color("#ffffff").font_bold().child("✕")
         : mood === "sleep" ? div().text_color(t.muted).frames(["z", "zZ", "zZz", "zZ"], 700)
         : null;
 
-      const name = hovered ? `${nameOf(id)} · ${tag}` : tag;
+      const name = hovered ? `${star(a)}${nameOf(id)} Lv ${levelOf(a, turns, xp)} · ${tag}` : tag;
       root.child(
         div()
           .id(`mon-${a.address}`)
@@ -674,7 +805,9 @@ export default class PokemonAgents extends View {
 
   choose(id) {
     const p = props();
-    savePicks({ [p.slot]: id });
+    // A Pokémon chosen by hand starts at LV_START, or a Charmander picked for a busy agent would
+    // evolve on the spot.
+    saveState({ panes: { [p.slot]: id }, xp: p.address ? { [p.slot]: { from: p.turn ?? 0, t: p.address } } : {} });
     closeOverlay(p.overlay);
   }
 

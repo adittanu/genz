@@ -1,9 +1,11 @@
 // Windows notifications for Herdr's alerts (genz-toast).
 // Compiled once by the mod (csc, .NET Framework, C# 5) into data/genz-toast/.
 //
-//   notify.exe show <title> <body> <terminal|->
-//       Registers the herdr-genz: link (HKCU, this exe) and shows a silent Windows toast
-//       as Herdr (Herdr already played its sound). Clicking it opens herdr-genz:agent/<terminal>.
+//   notify.exe show <title> <body> <terminal|-> [<attribution>]
+//       Registers the herdr-genz: link (HKCU, this exe), shows a silent Windows toast as Herdr
+//       (Herdr already played its sound) and flashes Herdr's taskbar button until Herdr comes to
+//       the front. Clicking the toast opens herdr-genz:agent/<terminal>. The attribution is the
+//       small line at the bottom (where the agent is).
 //   notify.exe herdr-genz:agent/<terminal>
 //       What a click runs: shows that agent in Herdr and brings Herdr's window to the front.
 //       Only a terminal address is read from the link, and only agent.focus is run, so a web page
@@ -26,6 +28,11 @@ public static class GenzNotify
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
+    [DllImport("user32.dll")] static extern bool FlashWindowEx(ref FlashInfo info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct FlashInfo { public uint cbSize; public IntPtr hwnd; public uint dwFlags; public uint uCount; public uint dwTimeout; }
+    const uint FLASHW_TRAY = 2, FLASHW_TIMERNOFG = 12;
 
     public static int Main(string[] args)
     {
@@ -56,6 +63,7 @@ public static class GenzNotify
         string title = args.Length > 1 ? args[1] : "Herdr";
         string body = args.Length > 2 ? args[2] : "";
         string terminal = args.Length > 3 && Address.IsMatch(args[3]) && args[3] != "-" ? args[3] : null;
+        string where = args.Length > 4 ? args[4] : "";
         string exe = Process.GetCurrentProcess().MainModule.FileName;
         Register(exe);
 
@@ -70,6 +78,7 @@ public static class GenzNotify
             "<visual><binding template=\"ToastGeneric\">" +
             "<text hint-maxLines=\"1\">" + SecurityElement.Escape(title) + "</text>" +
             (body.Length > 0 ? "<text>" + SecurityElement.Escape(body) + "</text>" : "") +
+            (where.Length > 0 ? "<text placement=\"attribution\">" + SecurityElement.Escape(where) + "</text>" : "") +
             "</binding></visual>" +
             "<audio silent=\"true\"/>" +
             "</toast>";
@@ -80,6 +89,16 @@ public static class GenzNotify
         toast.Tag = terminal != null ? terminal.Replace("/", "_") : "app";
         toast.Group = "herdr";
         ToastNotificationManager.CreateToastNotifier(appId).Show(toast);
+
+        // The taskbar button keeps flashing until Herdr is the window in front again.
+        if (herdr != null)
+        {
+            FlashInfo f = new FlashInfo();
+            f.cbSize = (uint)Marshal.SizeOf(typeof(FlashInfo));
+            f.hwnd = herdr.MainWindowHandle;
+            f.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
+            FlashWindowEx(ref f);
+        }
         return 0;
     }
 

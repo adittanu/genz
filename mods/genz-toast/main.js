@@ -2,17 +2,20 @@
 // Herdr posts a toast when an agent needs you or finished while you weren't looking, and plays
 // its sound. Inside the window that's enough; over a browser only the sound got through. So
 // while the window isn't active (another app in front, or minimized), an agent's alert is also
-// handed to Windows by notify.cs (compiled once into data/genz-toast/). Clicking it brings Herdr
-// forward on that agent. Other notifications (a mod's error, a login hint) stay in the window.
+// handed to Windows by notify.cs (compiled once into data/genz-toast/), and Herdr's taskbar
+// button flashes until Herdr is in front again. Clicking the notification brings Herdr forward
+// on that agent. Other notifications (a mod's error, a login hint) stay in the window.
+// Both say what the agent said: the start of its last answer, or the question it waits on,
+// read from its screen (`hc read`), instead of "<space> / <terminal>".
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, run, theme, window, exec, appHome } from "herdr";
+import { props, closeOverlay, run, theme, window, exec, appHome, hc, agents } from "herdr";
 import * as fs from "fs/promises";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
-const HELPER_VER = 1; // in the helper's file name: raise it when notify.cs changes, and it is compiled again.
+const HELPER_VER = 2; // in the helper's file name: raise it when notify.cs changes, and it is compiled again.
 const CSC = ["C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe", "C:\\Windows\\Microsoft.NET\\Framework\\v4.0.30319\\csc.exe"];
 const WINMD = "C:\\Windows\\System32\\WinMetadata";
 const win = (p) => p.replace(/\//g, "\\");
@@ -35,6 +38,69 @@ async function helper() {
   return null;
 }
 
+// ---- what the agent said ------------------------------------------------------------
+// Written for Claude Code's screen: an answer is a "● " line (its paragraph goes on in lines
+// indented by two), a tool call is a "● " line followed by "⎿" output, a finished turn ends with
+// "✻ <verb> for 1m 2s", and the input box sits between two "───" rules at the bottom. A screen
+// that doesn't read that way gives null, and the toast keeps Herdr's own text.
+const SAID_MAX = 180;
+
+function tidy(text) {
+  const s = text.replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
+  if (s.length <= SAID_MAX) return s;
+  const cut = s.slice(0, SAID_MAX);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), SAID_MAX - 30)).replace(/[\s,.;:–—-]+$/, "")}…`;
+}
+
+const unbox = (line) => line.replace(/^[\s│|╭╰╮╯]+|[\s│|╭╰╮╯]+$/g, "");
+const isRule = (line) => /^\s*[─━]{8,}/.test(line);
+
+// Where the last turn's text ends: the "✻ … for 12s" line, else the input box's top rule.
+function turnEnd(lines) {
+  for (let i = lines.length - 1; i >= 0; i--) if (/^[✻✽✶✳✢*·] \S.* for \d+(?:\.\d+)?[hms]\b/.test(lines[i])) return i;
+  const rules = [];
+  for (let i = 0; i < lines.length; i++) if (isRule(lines[i])) rules.push(i);
+  return rules.length >= 2 ? rules[rules.length - 2] : lines.length;
+}
+
+// The first paragraph of the agent's last answer in this turn.
+function answerOf(text) {
+  const lines = text.split(/\r?\n/).filter((l) => !l.startsWith("[hc]"));
+  const end = turnEnd(lines);
+  for (let i = end - 1; i >= 0; i--) {
+    if (/^❯ \S/.test(lines[i])) return null; // reached the person's own message: no answer after it
+    if (!/^● \S/.test(lines[i])) continue;
+    const next = lines.slice(i + 1, end).find((l) => l.trim());
+    if (next && /^\s*⎿/.test(next)) continue; // a tool call, not an answer
+    const para = [lines[i].slice(2)];
+    for (let j = i + 1; j < end && lines[j].trim() && /^\s/.test(lines[j]); j++) para.push(lines[j]);
+    return tidy(para.join(" ")) || null;
+  }
+  return null;
+}
+
+// The question an agent waits on: the line above its numbered choices ("❯ 1. Yes"), with the
+// line above that when it says what it is about ("Build the frontend — Do you want to proceed?").
+function questionOf(text) {
+  const lines = text.split(/\r?\n/).filter((l) => !l.startsWith("[hc]")).map(unbox);
+  let o = -1;
+  for (let i = lines.length - 1; i >= 0; i--) if (/^(?:[❯›>]\s*)?1\.\s+\S/.test(lines[i])) { o = i; break; }
+  if (o < 0) return null;
+  const above = (from) => { for (let i = from - 1; i >= 0 && i >= o - 12; i--) if (lines[i] && !isRule(lines[i])) return i; return -1; };
+  const q = above(o);
+  if (q < 0) return null;
+  const c = /\?$/.test(lines[q]) ? above(q) : -1;
+  const about = c >= 0 && lines[c].length <= 100 && !/^●/.test(lines[c]) ? lines[c] : null;
+  return tidy(about ? `${about} — ${lines[q]}` : lines[q]);
+}
+
+async function saidBy(terminal) {
+  const r = await hc(["read", terminal, "--lines", "160"]).catch(() => null);
+  if (!r || r.code !== 0 || !r.stdout) return null;
+  const status = agents().find((a) => a.address === terminal)?.status;
+  return status === "blocked" ? questionOf(r.stdout) ?? answerOf(r.stdout) : answerOf(r.stdout);
+}
+
 // Herdr's own alerts ("<agent> finished", "<agent> needs you") carry agent.focus {terminal}.
 function alertTerminal(p) {
   const a = p.action;
@@ -44,12 +110,19 @@ function alertTerminal(p) {
 export default class Toast extends View {
   init(_given, cx) {
     const p = props() ?? {};
-    const w = window();
     const terminal = alertTerminal(p);
-    if (w?.platform !== "windows" || w.active || !terminal) return;
-    cx.spawn(async () => {
+    if (!terminal) return;
+    const w = window();
+    const away = w?.platform === "windows" && !w.active;
+    cx.spawn(async (cx) => {
+      // The alert can land a moment before the agent's last lines are drawn.
+      await cx.sleep(700);
+      const said = await saidBy(terminal).catch(() => null);
+      if (said) { this.said = said; cx.notify(); }
+      if (!away) return;
       const exe = await helper();
-      if (exe) await exec(exe, ["show", p.title || "Herdr", p.body ?? "", terminal], { timeout: 15000 }).catch(() => null);
+      const args = said ? ["show", p.title || "Herdr", said, terminal, p.body ?? ""] : ["show", p.title || "Herdr", p.body ?? "", terminal];
+      if (exe) await exec(exe, args, { timeout: 15000 }).catch(() => null);
     });
   }
 
@@ -81,7 +154,7 @@ export default class Toast extends View {
           .flex_1()
           .overflow_hidden()
           .child(text(login ? `${login[1]} needs a login: run` : p.title ?? "").font_semibold().text_size(13).text_color(t.foreground))
-          .when(!login && Boolean(p.body), (el) => el.child(text(p.body).text_size(12).text_color(t.muted)))
+          .when(!login && Boolean(this.said ?? p.body), (el) => el.child(text(this.said ?? p.body).text_size(12).text_color(t.muted)))
           .when(Boolean(login), (el) => el.child(h_flex().gap(8).items_center()
             .child(div().flex_1().min_w(0).truncate().tooltip(command).text_size(12).text_color(t.muted).child(command))
             .child(div().id("toast-login-copy").flex_none().px(6).py(3).rounded(4).bg(t.raised)
