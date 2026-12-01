@@ -2,7 +2,7 @@
 
 **A Herdr layout for people who run a lot of agents.** One calm sidebar with your spaces, a card-style agents list, and a **Settled** shelf (the "put it away" idea from T3 Code) that tidies finished agents for you.
 
-![genz](preview.png)
+![genz: a background agent finishes, Windows shows its answer, and the reply goes back from its card](preview.gif)
 
 > Bahasa Indonesia ada di bagian bawah.
 
@@ -53,7 +53,8 @@ genz/
 │  ├─ ssh-hosts/     helper: SSH host manager tab
 │  └─ pokemon-agents/ a strip where each agent roams as a pixel Pokémon (any of the 974 from Gen 1 to 9 that SpriteCollab animates; right-click one to choose, by generation or by name; it cries when its agent finishes; a Pokédex tab keeps every one your agents have had; it gains two levels for every turn its agent finishes and evolves at the right level, one in a hundred is shiny, and it falls over when its agent hits an error): it walks and shows off moves while its agent works, hops when it needs you, celebrates when it's done, and sits about, then naps, when idle (Hide/Show on the strip folds it; Poké Ball button or ctrl-shift-y hides it)
 ├─ RECIPE.md                    a brief another agent can build the layout from
-└─ preview.png                  the same picture, rendered from layouts/genz-preview.svg
+├─ preview.gif                  the animation at the top of this page (made-up agents and projects)
+└─ preview.png                  its still
 ```
 
 It also uses shipped Herdr mods (`pane`, `files`, `changes`, `workspace-chrome`, `menu`, `new-menu`, `worktree`, `machine-add`), which every Herdr install already has.
