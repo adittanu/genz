@@ -20,6 +20,7 @@
 - **Tabs follow their folder into its space.** Herdr only makes a space on request, so a `cd` in a terminal never added one. Now a single-pane tab whose terminal holds still (5 s) in a folder outside its space moves to the space of that folder, and a space is made for the folder's project root (a saved project, else the git top, else the folder) when there is none. It never moves a tab while its agent is working or waiting on you, never splits a tab with panes, and leaves a space's only tab alone (that space already names itself after it). The terminal keeps running; the view stays where you were. The folder button in the Spaces header turns it off (shared key `spaces.follow`).
 - **Spaces with worktrees.** Colored avatars, repo and branch tails (`↑2 ↓1`), worktrees nested under their repo, machine groups when you use ssh machines.
 - **A calm tab bar.** It shows the tab you're on and the tabs that need you; the rest fold into a `+N` list. You go between agents from the sidebar, where every one already has a card.
+- **Windows notifications while you're elsewhere.** Herdr plays a sound and shows a toast inside its window when an agent finishes or needs you. While another app is in front (or Herdr is minimized), `genz-toast` also hands that alert to Windows, so it pops up over your browser and waits in the Action Center. Clicking it brings Herdr forward on that agent. Inside the window nothing changes.
 - **One name per agent.** Tabs name themselves after the agent's session title and keep following it (never touching tabs you named), and the agent's card and Pokémon use that same name.
 - **Pane headers on hover.** The `Claude Code · folder` header with split, zoom and close shows only while the pointer is on the pane.
 - **Tool buttons.** Files, Changes, Quota, SSH, Insights and Poké Ball folded behind one chevron (only the ones that are on show until you unfold them).
@@ -38,6 +39,7 @@ genz/
 │  ├─ genz-spaces/   spaces list
 │  ├─ genz-agents/   agents list, Terminals group, Settled shelf
 │  ├─ genz-tabs/     tab bar
+│  ├─ genz-toast/    notifications: Herdr's toast, plus a Windows notification while Herdr isn't in front
 │  ├─ projects/      helper: projects, worktrees, new-agent flow, menus, peek
 │  ├─ projects-ui/   helper: the projects mod's dialogs and pickers
 │  ├─ quota/         helper: 9Router quota panel
@@ -49,7 +51,7 @@ genz/
 └─ preview.png
 ```
 
-It also uses shipped Herdr mods (`pane`, `files`, `changes`, `workspace-chrome`, `menu`, `new-menu`, `worktree`, `toast`, `machine-add`), which every Herdr install already has.
+It also uses shipped Herdr mods (`pane`, `files`, `changes`, `workspace-chrome`, `menu`, `new-menu`, `worktree`, `machine-add`), which every Herdr install already has.
 
 ## Install
 
@@ -106,6 +108,7 @@ Parked agents are stored in the mod's localStorage (`parked`): title, agent, fol
 
 - **Network:** only the Quota panel talks to a server, the 9Router URL you type in. Its password is saved as plain text in `data/9router-quota.json`.
 - **Programs it runs:** `git`, `hc`, `curl` (Quota), `claude` (only if you use the branch-naming feature). On Windows the layout and its helper mods need no POSIX tools: folders, files and waits go through Herdr's `fs` and PowerShell. `sh` is only used to reach other ssh machines.
+- **Windows notifications:** `genz-toast` compiles `notify.cs` once with .NET Framework's `csc.exe` and registers a `herdr-genz:` link for your user (`HKCU\Software\Classes\herdr-genz`); a notification click opens that link. It only ever shows an agent, so a `herdr-genz:` link a web page opens can do nothing else. Delete that key if you remove the mod.
 - **Files outside its folder:** Insights reads your Claude and Codex session logs (`~/.claude/projects`, `~/.codex/sessions`) to build usage numbers. The `projects` mod can start Claude to name branches, and writes under `data/projects/`.
 - Tested on Herdr 0.1.x on Windows.
 
@@ -124,6 +127,7 @@ Built on Herdr's `main` layout and shipped mods. The Settled idea follows T3 Cod
 - Agent yang **idle 3 hari** (default) otomatis masuk Settled. Klik pil `auto 3d` di header rak untuk ganti: 1d, 3d, 7d, 14d, atau mati.
 - Agent baru yang belum mulai (Claude yang baru dibuka) tampil sebagai `Claude Code · oot`, dengan folder tempat terminalnya berjalan sebagai konteks, bukan nomor tab dan nama space lama.
 - Tab ikut foldernya: kalau terminal sebuah tab diam 5 detik di folder di luar space-nya (misalnya setelah `cd`), tab pindah ke space folder itu, dan space baru dibuat bila belum ada. Tab tidak dipindah saat agent-nya bekerja atau menunggu kamu. Tombol folder di header Spaces mematikannya.
+- Notifikasi Windows: saat kamu sedang di browser atau app lain (atau Herdr diminimize), agent yang selesai atau butuh kamu juga muncul sebagai notifikasi Windows, bukan cuma bunyi. Klik notifikasinya untuk kembali ke Herdr, langsung ke agent itu. Selama Herdr ada di depan, cukup toast Herdr seperti biasa.
 - Agent keluar dari Settled sendiri kalau bekerja lagi, butuh kamu, atau menyelesaikan giliran baru.
 - Lama idle dihitung dari stempel waktu core (`status_ms`), jadi agent yang sudah idle seminggu sebelum layout dipasang tetap terhitung seminggu.
 - Pasang: minta agent kamu, "Add the layout from https://github.com/adittanu/genz", atau salin `layouts/`, `backgrounds/` dan `mods/` ke `~/.config/herdr-app` (lihat bagian Install di atas), lalu `herdr-app do layout.switch --name genz`.
