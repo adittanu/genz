@@ -29,7 +29,7 @@
 - **One name per agent.** Tabs name themselves after the agent's session title and keep following it (never touching tabs you named), and the agent's card and Pokémon use that same name.
 - **Pane headers on hover.** The `Claude Code · folder` header with split, zoom and close shows only while the pointer is on the pane.
 - **Tool buttons.** Files, Changes, Quota, SSH, Insights and Poké Ball folded behind one chevron (only the ones that are on show until you unfold them).
-- Photo header, bordered pane cards, and no status bar: the machine and branch sit in the corner of the Pokémon strip. Everything uses theme colors, so any Herdr theme works.
+- A Kreat header (a blue app-icon tile with the wave mark, the name in Geist, a soft blue glow and a hairline), bordered pane cards, and no status bar: the machine and branch sit in the corner of the Pokémon strip. Everything uses theme colors, so any Herdr theme works.
 
 ## What's in this repo
 
@@ -37,7 +37,7 @@
 genz/
 ├─ layouts/genz.json            the layout
 ├─ layouts/genz-preview.svg     the picture Herdr's settings screen shows
-├─ backgrounds/ocean-header.png header art
+├─ backgrounds/ocean-header.png the old photo header (unused; the brand block's `background` can bring it back)
 ├─ keys.json                    keys the mods expect (merge it, don't replace yours)
 ├─ mods/
 │  ├─ genz-chrome/   brand row + footer

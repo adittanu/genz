@@ -16,10 +16,6 @@
           "size": {
             "px": 42
           },
-          "background": {
-            "image": "backgrounds/ocean-header.png",
-            "fit": "cover"
-          },
           "window_drag": true
         },
         {
