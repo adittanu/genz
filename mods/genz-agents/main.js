@@ -1401,6 +1401,7 @@ export default class Agents extends View {
       .size_full()
       .min_h(0)
       .bg(t.chrome)
+      .font_family("Geist") // genz: the sidebar's text is Geist, like the brand row; terminals keep their font
       // genz: the rule over this list only separates it from Spaces when both show.
       .when(listShown() === null, (el) => el.border_t(1).border_color(t.border))
       .text_size(13)

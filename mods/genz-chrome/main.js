@@ -119,7 +119,7 @@ export default class WorkspaceChrome extends View {
         .when(Boolean(updates().app.ready), el => el.child(div().size(6).rounded_full().bg(t.accent)));
       // genz: one row in the full sidebar, Notes left and Settings right; stacked icons in the rail.
       const box = collapsed ? v_flex().justify_center() : h_flex().items_center().gap(4);
-      return box.size_full().bg(t.chrome).border_t(1).border_color(t.border).px(8).text_size(13)
+      return box.size_full().bg(t.chrome).border_t(1).border_color(t.border).px(8).font_family(BRAND_FONT).text_size(13)
         .child(notes)
         .when(!collapsed, el => el.child(div().flex_1()))
         .child(settings);

@@ -691,7 +691,8 @@ export default class Spaces extends View {
     const ags = listShown() === "agents" ? [] : agents();
     const follow = shared("spaces.follow") !== false;
     const counts = { spaces: sp.length, blocked: ags.filter((a) => a.status === "blocked").length, working: ags.filter((a) => a.status === "working").length };
-    return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
+    // genz: the sidebar's text is Geist, like the brand row; terminals keep their font.
+    return v_flex().size_full().min_h(0).bg(t.chrome).font_family("Geist").text_size(13)
       // genz: the header switches the sidebar between Spaces and Agents, finds a project (picker) and opens the new space / project menu where it was clicked.
       .when(!collapsed, el => el.child(h_flex().h(38).flex_none().pl(10).pr(10).pt(6).gap(4).items_center().text_size(12).font_semibold().text_color(t.muted)
         .child(listSwitch("spaces", t, counts))

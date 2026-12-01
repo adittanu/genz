@@ -2,6 +2,9 @@
   "id": "root",
   "type": "row",
   "toast": "genz-toast",
+  "colors": {
+    "chrome": "#0a0a0b"
+  },
   "children": [
     {
       "id": "sidebar",
