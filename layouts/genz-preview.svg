@@ -1,65 +1,137 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
-  <rect width="320" height="200" fill="#11111b"/>
-  <!-- sidebar -->
-  <rect width="78" height="200" fill="#181825"/>
-  <rect x="78" width="1" height="200" fill="#313244"/>
-  <rect x="8" y="9" width="10" height="10" rx="3" fill="#cba6f7"/>
-  <rect x="22" y="12" width="26" height="4" rx="2" fill="#cdd6f4"/>
-  <rect x="8" y="28" width="22" height="3" rx="1.5" fill="#6c7086"/>
-  <rect x="64" y="26" width="7" height="7" rx="2" fill="#cba6f7"/>
-  <rect x="5" y="38" width="68" height="13" rx="4" fill="#313244"/>
-  <rect x="9" y="41" width="7" height="7" rx="2" fill="#22a99a"/>
-  <rect x="20" y="43" width="30" height="3" rx="1.5" fill="#cdd6f4"/>
-  <rect x="9" y="56" width="7" height="7" rx="2" fill="#5b8def"/>
-  <rect x="20" y="58" width="26" height="3" rx="1.5" fill="#a6adc8"/>
-  <rect x="9" y="69" width="7" height="7" rx="2" fill="#e3814f"/>
-  <rect x="20" y="71" width="22" height="3" rx="1.5" fill="#a6adc8"/>
-  <rect x="5" y="84" width="68" height="1" fill="#313244"/>
-  <!-- agent cards -->
-  <rect x="8" y="91" width="20" height="3" rx="1.5" fill="#6c7086"/>
-  <rect x="5" y="99" width="68" height="17" rx="4" fill="#313244"/>
-  <rect x="9" y="103" width="9" height="9" rx="3" fill="#45475a"/>
-  <rect x="22" y="104" width="32" height="3" rx="1.5" fill="#cdd6f4"/>
-  <rect x="22" y="110" width="22" height="2" rx="1" fill="#f5c2e7"/>
-  <rect x="9" y="121" width="9" height="9" rx="3" fill="#45475a"/>
-  <rect x="22" y="122" width="28" height="3" rx="1.5" fill="#a6adc8"/>
-  <rect x="22" y="128" width="20" height="2" rx="1" fill="#6c7086"/>
-  <rect x="9" y="135" width="9" height="9" rx="3" fill="#45475a"/>
-  <rect x="22" y="136" width="34" height="3" rx="1.5" fill="#a6adc8"/>
-  <rect x="22" y="142" width="18" height="2" rx="1" fill="#6c7086"/>
-  <!-- settled shelf -->
-  <rect x="5" y="152" width="68" height="1" fill="#313244"/>
-  <circle cx="12" cy="160" r="3" fill="none" stroke="#6c7086"/>
-  <rect x="19" y="158" width="22" height="3" rx="1.5" fill="#a6adc8"/>
-  <rect x="45" y="157" width="8" height="6" rx="3" fill="#313244"/>
-  <rect x="56" y="157" width="12" height="6" rx="3" fill="#313244"/>
-  <rect x="9" y="167" width="6" height="6" rx="2" fill="#45475a"/>
-  <rect x="19" y="168" width="30" height="3" rx="1.5" fill="#6c7086"/>
-  <rect x="9" y="176" width="6" height="6" rx="2" fill="#45475a"/>
-  <rect x="19" y="177" width="24" height="3" rx="1.5" fill="#6c7086"/>
-  <rect x="8" y="190" width="30" height="3" rx="1.5" fill="#6c7086"/>
-  <!-- tab pills -->
-  <rect x="86" y="7" width="30" height="12" rx="4" fill="#313244"/>
-  <rect x="91" y="11" width="18" height="4" rx="2" fill="#cdd6f4"/>
-  <rect x="120" y="7" width="30" height="12" rx="4" fill="#181825"/>
-  <rect x="125" y="11" width="16" height="4" rx="2" fill="#6c7086"/>
-  <!-- pane cards -->
-  <rect x="85.5" y="25.5" width="113" height="160" rx="5" fill="#1e1e2e" stroke="#cba6f7"/>
-  <rect x="86" y="26" width="112" height="11" rx="5" fill="#181825"/>
-  <rect x="92" y="30" width="30" height="3" rx="1.5" fill="#a6adc8"/>
-  <rect x="92" y="45" width="60" height="3" rx="1.5" fill="#cba6f7"/>
-  <rect x="92" y="53" width="84" height="3" rx="1.5" fill="#6c7086"/>
-  <rect x="92" y="61" width="72" height="3" rx="1.5" fill="#6c7086"/>
-  <rect x="92" y="69" width="40" height="3" rx="1.5" fill="#a6e3a1"/>
-  <rect x="92" y="77" width="5" height="6" fill="#f5e0dc"/>
-  <rect x="204.5" y="25.5" width="109" height="160" rx="5" fill="#1e1e2e" stroke="#313244"/>
-  <rect x="205" y="26" width="108" height="11" rx="5" fill="#181825"/>
-  <rect x="211" y="30" width="26" height="3" rx="1.5" fill="#a6adc8"/>
-  <rect x="211" y="45" width="44" height="3" rx="1.5" fill="#89b4fa"/>
-  <rect x="211" y="53" width="78" height="3" rx="1.5" fill="#6c7086"/>
-  <rect x="211" y="61" width="64" height="3" rx="1.5" fill="#6c7086"/>
-  <rect x="211" y="69" width="70" height="3" rx="1.5" fill="#6c7086"/>
-  <!-- status bar -->
-  <rect x="79" y="191" width="241" height="9" fill="#181825"/>
-  <rect x="86" y="194" width="34" height="3" rx="1.5" fill="#6c7086"/>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b2c31"/>
+      <stop offset="1" stop-color="#09090b"/>
+    </linearGradient>
+  </defs>
+  <!-- canvas behind the panes, near-black chrome: sidebar, tab bar, Pokémon strip -->
+  <rect width="320" height="200" fill="#17191d"/>
+  <rect width="78" height="200" fill="#0a0a0b"/>
+  <rect x="78" width="242" height="20" fill="#0a0a0b"/>
+  <rect x="78" y="180" width="242" height="20" fill="#0a0a0b"/>
+  <rect x="78" width="0.6" height="200" fill="#26272b"/>
+
+  <!-- brand row: black app-icon tile with the wave mark, the name, the sidebar toggle -->
+  <rect x="7" y="5" width="10" height="10" rx="3" fill="url(#tile)" stroke="#3a3b40" stroke-width="0.5"/>
+  <path d="M9.2 8.6q0.7-0.9 1.4 0t1.4 0t1.4 0t1.4 0M9.2 11.4q0.7-0.9 1.4 0t1.4 0t1.4 0t1.4 0" fill="none" stroke="#f4f4f5" stroke-width="0.8" stroke-linecap="round"/>
+  <rect x="21" y="8.3" width="19" height="3.4" rx="1.7" fill="#f4f4f5"/>
+  <rect x="66" y="7.2" width="6" height="5.6" rx="1.4" fill="none" stroke="#71717a" stroke-width="0.7"/>
+  <rect y="20" width="78" height="0.6" fill="#26272b"/>
+
+  <!-- Spaces | Agents in a black track, search, sort switch, new agent -->
+  <rect x="5" y="24.5" width="40" height="9" rx="3" fill="#000000" stroke="#26272b" stroke-width="0.5"/>
+  <rect x="9" y="28" width="11" height="2" rx="1" fill="#52525b"/>
+  <rect x="24" y="25.5" width="20" height="7" rx="2.2" fill="#27272a"/>
+  <rect x="27" y="28" width="11" height="2" rx="1" fill="#e4e4e7"/>
+  <circle cx="41.3" cy="29" r="1.2" fill="none" stroke="#e0a85b" stroke-width="0.6"/>
+  <circle cx="50" cy="29" r="1.6" fill="none" stroke="#52525b" stroke-width="0.6"/>
+  <rect x="54.5" y="24.5" width="13" height="9" rx="3" fill="#000000" stroke="#26272b" stroke-width="0.5"/>
+  <rect x="55.5" y="25.5" width="5.5" height="7" rx="2" fill="#27272a"/>
+  <rect x="70" y="26.5" width="5" height="5" rx="1.2" fill="none" stroke="#52525b" stroke-width="0.6"/>
+
+  <!-- Done: agent cards -->
+  <circle cx="8" cy="40" r="1" fill="#5b8def"/>
+  <rect x="11" y="39" width="12" height="2" rx="1" fill="#a1a1aa"/>
+  <rect x="5" y="44" width="68" height="15" rx="4" fill="#1c1d21"/>
+  <rect x="3" y="47.5" width="1" height="8" rx="0.5" fill="#d4d4d8"/>
+  <rect x="8" y="47" width="9" height="9" rx="2.5" fill="#27272a"/>
+  <circle cx="12.5" cy="51.5" r="2" fill="#d97757"/>
+  <rect x="21" y="48" width="34" height="3" rx="1.5" fill="#e4e4e7"/>
+  <rect x="61" y="48.3" width="8" height="2.4" rx="1.2" fill="#5b8def"/>
+  <rect x="21" y="53.5" width="2.2" height="2.2" rx="0.6" fill="#e3814f"/>
+  <rect x="25" y="53.6" width="18" height="2" rx="1" fill="#71717a"/>
+  <rect x="8" y="62" width="9" height="9" rx="2.5" fill="#27272a"/>
+  <circle cx="12.5" cy="66.5" r="2" fill="#d97757"/>
+  <rect x="21" y="63" width="30" height="3" rx="1.5" fill="#a1a1aa"/>
+  <rect x="64" y="63.3" width="5" height="2.4" rx="1.2" fill="#52525b"/>
+  <rect x="21" y="68.5" width="2.2" height="2.2" rx="0.6" fill="#5b8def"/>
+  <rect x="25" y="68.6" width="24" height="2" rx="1" fill="#52525b"/>
+  <rect x="8" y="75" width="9" height="9" rx="2.5" fill="#27272a"/>
+  <rect x="10.5" y="77.5" width="4" height="4" rx="0.8" fill="none" stroke="#a1a1aa" stroke-width="0.6"/>
+  <rect x="21" y="76" width="26" height="3" rx="1.5" fill="#a1a1aa"/>
+  <rect x="64" y="76.3" width="5" height="2.4" rx="1.2" fill="#52525b"/>
+  <rect x="21" y="81.5" width="2.2" height="2.2" rx="0.6" fill="#22a99a"/>
+  <rect x="25" y="81.6" width="16" height="2" rx="1" fill="#52525b"/>
+
+  <!-- Working tray -->
+  <rect y="134" width="78" height="0.6" fill="#26272b"/>
+  <circle cx="8" cy="140" r="1" fill="#e0a85b"/>
+  <rect x="11" y="139" width="16" height="2" rx="1" fill="#e0a85b"/>
+  <rect x="8" y="145" width="9" height="9" rx="2.5" fill="#27272a"/>
+  <circle cx="12.5" cy="149.5" r="2" fill="#d97757"/>
+  <circle cx="16" cy="153" r="1.6" fill="#0a0a0b" stroke="#e0a85b" stroke-width="0.5"/>
+  <rect x="21" y="146" width="32" height="3" rx="1.5" fill="#e4e4e7"/>
+  <rect x="63" y="146.3" width="6" height="2.4" rx="1.2" fill="#e0a85b"/>
+  <rect x="21" y="151.5" width="2.2" height="2.2" rx="0.6" fill="#e3814f"/>
+  <rect x="25" y="151.6" width="10" height="2" rx="1" fill="#71717a"/>
+
+  <!-- Settled shelf and footer -->
+  <rect y="160" width="78" height="0.6" fill="#26272b"/>
+  <circle cx="9" cy="166" r="2.2" fill="none" stroke="#52525b" stroke-width="0.6"/>
+  <rect x="14" y="165" width="16" height="2" rx="1" fill="#a1a1aa"/>
+  <rect x="33" y="164" width="7" height="4" rx="2" fill="#1c1d21"/>
+  <rect y="172" width="78" height="0.6" fill="#26272b"/>
+  <rect x="7" y="183" width="4" height="5" rx="0.8" fill="none" stroke="#71717a" stroke-width="0.6"/>
+  <rect x="14" y="184.5" width="12" height="2" rx="1" fill="#a1a1aa"/>
+  <circle cx="56" cy="185.5" r="2" fill="none" stroke="#71717a" stroke-width="0.6"/>
+  <rect x="60" y="184.5" width="14" height="2" rx="1" fill="#a1a1aa"/>
+
+  <!-- tab bar: the shown tab, then the tools and window buttons -->
+  <rect x="84" y="4.5" width="44" height="11" rx="3.5" fill="#1c1d21" stroke="#2e2f34" stroke-width="0.5"/>
+  <circle cx="89" cy="10" r="1.8" fill="#d97757"/>
+  <rect x="93" y="8.8" width="27" height="2.6" rx="1.3" fill="#e4e4e7"/>
+  <circle cx="124" cy="10" r="1.2" fill="none" stroke="#e0a85b" stroke-width="0.6"/>
+  <rect x="246" y="8.8" width="4" height="2.6" rx="1.3" fill="#71717a"/>
+  <rect x="255" y="8.8" width="12" height="2.6" rx="1.3" fill="#71717a"/>
+  <rect x="271" y="8.8" width="9" height="2.6" rx="1.3" fill="#71717a"/>
+  <rect x="294" y="9.5" width="4" height="0.8" fill="#71717a"/>
+  <rect x="302" y="8" width="4" height="4" fill="none" stroke="#71717a" stroke-width="0.6"/>
+  <path d="M310 8l4 4M314 8l-4 4" stroke="#71717a" stroke-width="0.6"/>
+
+  <!-- the pane: a card with its header and an agent at work -->
+  <rect x="84" y="24.5" width="231" height="151" rx="4" fill="#17191d" stroke="#9aa6b2" stroke-width="0.6"/>
+  <rect x="84.3" y="32.5" width="230.4" height="0.5" fill="#2a2c31"/>
+  <circle cx="89.5" cy="28.6" r="1.6" fill="#d97757"/>
+  <rect x="93" y="27.6" width="18" height="2.2" rx="1.1" fill="#e4e4e7"/>
+  <rect x="113" y="27.6" width="24" height="2.2" rx="1.1" fill="#52525b"/>
+  <rect x="92" y="41" width="3" height="2.4" rx="1.2" fill="#d4d4d8"/>
+  <rect x="97" y="41" width="96" height="2.4" rx="1.2" fill="#d4d4d8"/>
+  <rect x="97" y="46" width="132" height="2.4" rx="1.2" fill="#a1a1aa"/>
+  <rect x="97" y="51" width="70" height="2.4" rx="1.2" fill="#a1a1aa"/>
+  <rect x="97" y="59" width="40" height="2.4" rx="1.2" fill="#e4e4e7"/>
+  <rect x="97" y="64" width="120" height="2.4" rx="1.2" fill="#a1a1aa"/>
+  <rect x="97" y="69" width="108" height="2.4" rx="1.2" fill="#a1a1aa"/>
+  <rect x="97" y="74" width="52" height="2.4" rx="1.2" fill="#a1a1aa"/>
+  <rect x="92" y="83" width="3" height="2.4" rx="1.2" fill="#d4d4d8"/>
+  <rect x="97" y="83" width="58" height="2.4" rx="1.2" fill="#d4d4d8"/>
+  <rect x="97" y="88" width="20" height="2.4" rx="1.2" fill="#4ade80"/>
+  <rect x="119" y="88" width="10" height="2.4" rx="1.2" fill="#f87171"/>
+  <rect x="131" y="88" width="64" height="2.4" rx="1.2" fill="#a1a1aa"/>
+  <rect x="92" y="98" width="38" height="2.4" rx="1.2" fill="#e0a85b"/>
+  <rect x="92" y="150" width="215" height="0.5" fill="#3a3c42"/>
+  <rect x="92" y="154" width="2" height="2.6" rx="0.6" fill="#a1a1aa"/>
+  <rect x="96" y="154" width="1.6" height="3" fill="#e4e4e7"/>
+  <rect x="92" y="160" width="215" height="0.5" fill="#3a3c42"/>
+  <rect x="92" y="164" width="22" height="2.2" rx="1.1" fill="#d4d4d8"/>
+  <rect x="116" y="164" width="12" height="2.2" rx="1.1" fill="#4ade80"/>
+  <rect x="130" y="164" width="14" height="2.2" rx="1.1" fill="#4ade80"/>
+  <rect x="146" y="164" width="30" height="2.2" rx="1.1" fill="#71717a"/>
+  <rect x="92" y="168.5" width="40" height="2.2" rx="1.1" fill="#e0a85b"/>
+
+  <!-- Pokémon strip: a Pokémon per agent, Pokédex and Hide -->
+  <rect x="78" y="180" width="242" height="0.6" fill="#26272b"/>
+  <rect x="130" y="188" width="6" height="5" rx="1.2" fill="#e3814f"/>
+  <rect x="134" y="185.5" width="4" height="4" rx="1.4" fill="#e3814f"/>
+  <rect x="137" y="186.5" width="1.5" height="2.5" rx="0.6" fill="#facc15"/>
+  <rect x="190" y="188" width="7" height="5" rx="2" fill="#38bdf8"/>
+  <rect x="189" y="186" width="4" height="3" rx="1.2" fill="#38bdf8"/>
+  <rect x="244" y="186" width="9" height="7" rx="2" fill="#cbd5e1"/>
+  <rect x="242" y="185" width="4" height="4" rx="1" fill="#1e3a8a"/>
+  <rect x="268" y="183.5" width="22" height="6" rx="2" fill="#0a0a0b" stroke="#2e2f34" stroke-width="0.5"/>
+  <rect x="271" y="185.7" width="16" height="1.6" rx="0.8" fill="#71717a"/>
+  <rect x="293" y="183.5" width="16" height="6" rx="2" fill="#0a0a0b" stroke="#2e2f34" stroke-width="0.5"/>
+  <rect x="296" y="185.7" width="10" height="1.6" rx="0.8" fill="#71717a"/>
+  <rect x="180" y="195" width="26" height="1.8" rx="0.9" fill="#a1a1aa"/>
+  <circle cx="178" cy="195.9" r="0.8" fill="#e0a85b"/>
 </svg>
