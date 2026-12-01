@@ -1,7 +1,7 @@
 // Sidebar chrome: the brand row (over the layout's gradient) and the footer.
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout, agents, setWindowTitle } from "herdr";
+import { theme, run, props, window, shared, setShared, updates, layout, agents, setWindowTitle, openOverlay } from "herdr";
 
 const ICON = (n) => `mods/workspace-chrome/${n}.svg`;
 
@@ -44,6 +44,12 @@ function syncTitle() {
   setWindowTitle(title);
 }
 
+// genz: back in Herdr after 2 minutes or more in another app, with agents that finished or need you
+// meanwhile: a window lists them (genz-toast's recap; genz-toast keeps those alerts in shared
+// "genz-toast.away"). A shorter absence just forgets them: their toasts were enough.
+const AWAY = "genz-toast.away";
+const AWAY_MS = 2 * 60 * 1000;
+
 function toggleSidebar() {
   const width = find(layout(), "sidebar")?.size?.px;
   if (!narrow()) setShared("sidebar.width", width);
@@ -52,6 +58,32 @@ function toggleSidebar() {
 }
 
 export default class WorkspaceChrome extends View {
+  init(_p, cx) {
+    if (props()?.footer) return;
+    cx.timer.every(1000, () => this.watchAway());
+  }
+
+  watchAway() {
+    const w = window();
+    if (!w) return;
+    const now = Date.now();
+    if (!w.active) { if (this.awaySince == null) this.awaySince = now; return; }
+    if (this.awaySince == null) return;
+    const since = this.awaySince;
+    this.awaySince = null;
+    const all = Array.isArray(shared(AWAY)) ? shared(AWAY) : [];
+    if (!all.length) return;
+    setShared(AWAY, []);
+    const items = all.filter((x) => x.at >= since);
+    if (now - since < AWAY_MS || !items.length) return;
+    const mins = Math.round((now - since) / 60000);
+    const n = Math.min(items.length, 6);
+    openOverlay({
+      mod: "genz-toast", kind: "window", key: "genz-recap", width: 440, height: 52 + 60 * n,
+      props: { recap: items, away: mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m` },
+    });
+  }
+
   button(id, label, action, tip) {
     const t = theme();
     return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).bg("#06162a8c").text_color(t.foreground).hover(s => s.bg("#06162acc").text_color(t.foreground))

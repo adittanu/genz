@@ -2,7 +2,7 @@
 // A viewed done agent stays in Done until left.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import * as fs from "fs/promises";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, closeOverlay, openOverlay, props, appHome, exec, home, readTextFile, watchFolder, window, layout, hc, notify, knownAgents } from "herdr";
 
@@ -708,6 +708,62 @@ export default class Agents extends View {
   }
 
   // compact: a ! for blocked where a header already says "Needs you".
+  // genz: reply to an agent from its card, without going to its tab. The box under the card sends
+  // the line with hc send (pasted, then Enter); a blocked agent gets it too (--force): the person
+  // answering its question is you. Enter or the arrow sends, Esc or x closes.
+  openReply(a, head, cx) {
+    this.replyInput?.release();
+    const input = InputState.new({ placeholder: `Reply to ${head}…` });
+    input.on("submit", (_e, cx) => this.sendReply(cx));
+    this.replyInput = input;
+    this.replyTo = a.address;
+    this.replySending = false;
+    input.focus();
+    cx.notify();
+  }
+
+  closeReply(cx) {
+    this.replyInput?.release();
+    this.replyInput = null;
+    this.replyTo = null;
+    this.replySending = false;
+    cx.notify();
+  }
+
+  sendReply(cx) {
+    const text = this.replyInput?.value().trim();
+    const to = this.replyTo;
+    if (!text || !to || this.replySending) return;
+    const a = agents().find((x) => x.address === to);
+    this.replySending = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await hc(["send", ...(a?.status === "blocked" ? ["--force"] : []), to, text])
+        .catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+      if (r.code === 0) { this.closeReply(cx); return; }
+      this.replySending = false;
+      notify({ title: "Couldn't send the reply", body: String(r.stderr ?? "").trim(), level: "error" });
+      cx.notify();
+    });
+  }
+
+  replyBox(t, a) {
+    return h_flex().id(`replybox-${a.address}`).ml(48).mr(8).mb(4).gap(6).items_center().flex_none()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => cx.stop_propagation())
+      .on_key_down((e, cx) => { if (e.key === "escape") this.closeReply(cx); })
+      .child(Input.new(this.replyInput).flex_1().min_w(0).h(30).px(8).rounded(7).border_1().border_color(t.accent)
+        .bg(t.background).text_size(12.5).text_color(t.foreground))
+      .child(div().id(`reply-send-${a.address}`).size(28).flex_none().flex().items_center().justify_center().rounded(7)
+        .bg(t.accent).text_color("#ffffff").cursor_pointer().opacity(this.replySending ? 0.5 : 1).tooltip("Send (Enter)")
+        .on_click((_e, cx) => { cx.stop_propagation(); this.sendReply(cx); })
+        .child(svg("mods/genz-agents/send.svg").size(14)))
+      .child(div().id(`reply-close-${a.address}`).size(24).flex_none().flex().items_center().justify_center().rounded(6)
+        .text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Cancel (Esc)")
+        .on_click((_e, cx) => { cx.stop_propagation(); this.closeReply(cx); })
+        .child(svg("mods/workspace-chrome/x.svg").size(13)));
+  }
+
   status(t, a, compact = false) {
     const color = t[a.status] ?? t.dim;
     if (a.status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
@@ -939,6 +995,21 @@ export default class Agents extends View {
         .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(14));
       // personal: idle agents close from the row: their pane, or their space when it's the only pane there.
       const close = closer(a);
+      // genz: reply from the card (see openReply).
+      const reply = div()
+        .id(`reply-${a.address}`)
+        .flex_none()
+        .size(24)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(6)
+        .text_color(t.dim)
+        .cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip("Reply without leaving this tab")
+        .on_click((_e, cx) => { cx.stop_propagation(); this.hovered = null; this.openReply(a, headOf(a), cx); })
+        .child(svg("mods/genz-agents/reply.svg").size(14));
       // personal: a card. Left: the agent's icon with its state as a badge on the corner. Right: the session title
       // with the time since it last changed, then a quiet line with its project (else space) and branch.
       // Under a project (or space) header the project is dropped from that line, which then only shows a branch.
@@ -958,6 +1029,7 @@ export default class Agents extends View {
         return div().flex_none().text_size(11).text_color(color).child(text);
       };
       const ends = (el) => el
+        .when(hovered && !a.focused, (e) => e.child(reply))
         .when(hovered, (e) => e.child(pin))
         .when(hovered && !isPinned && !this.busy(a, all, this.listed), (e) => e.child(settler(a)))
         .when(hovered && rankOf(a) === RANK.idle, (e) => e.child(div().w(1).h(14).mx(5).flex_none().bg(t.border)).child(close))
@@ -988,7 +1060,7 @@ export default class Agents extends View {
           .text_color(idle ? t.muted : t.foreground).tooltip(head).child(head))
         .when(subs.length > 0, (el) => el.child(fold(a, subs)))
         .child(ends(h_flex().flex_none().gap(2).items_center()));
-      return h_flex()
+      const card = h_flex()
         .id(`ag-${a.address}`)
         .relative()
         .px(8)
@@ -1012,6 +1084,9 @@ export default class Agents extends View {
         .when(a.focused, (el) => el.child(div().absolute().left(0).top(10).bottom(10).w(3).rounded(2).bg(t.accent)))
         .child(lead)
         .child(v_flex().flex_1().min_w(0).gap(1).child(titleLine).when(showMeta, (el) => el.child(meta)));
+      return this.replyTo === a.address && this.replyInput
+        ? v_flex().flex_none().gap(2).child(card).child(this.replyBox(t, a))
+        : card;
     };
 
     // Groups in list order: priority sections, or (personal) projects, else the agent's space, each where its first agent is.

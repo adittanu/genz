@@ -8,8 +8,8 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { agents, terminals, spaces, theme, settings, run, props, shared, setShared, openOverlay, closeOverlay, nextCommand, layout, notify } from "herdr";
-import { NAMES, IDS, HAS, LAST, GENS, genOf, nameOf, dexNo } from "./names.js";
-import { loadSprite, ensureIcons, iconPath, imageMagick } from "./sprites.js";
+import { NAMES, IDS, HAS, LAST, GENS, genOf, nameOf, dexNo, cryName } from "./names.js";
+import { loadSprite, ensureIcons, iconPath, shadowPath, imageMagick, ensureCry } from "./sprites.js";
 import { EVOS } from "./evos.js";
 
 // Shared state: { panes: { <pane id>: <dex number> }, xp: { <pane id>: { from: <turn>, t: <terminal> } },
@@ -89,6 +89,22 @@ function nextForm(slot, id) {
   if (!options?.length) return null;
   const [into, level] = options[hash(`${slot}:${id}`) % options.length];
   return { into, level };
+}
+
+// The Pokédex (shared): { seen: { <dex number>: <ms first met> }, shiny: { <dex number>: <ms> } }.
+// A Pokémon counts once it has been an agent's (picked by hand too); a shiny one once it showed.
+const DEX = "pokemon-agents.dex";
+function dexState() {
+  const d = obj(shared(DEX));
+  return { seen: { ...obj(d.seen) }, shiny: { ...obj(d.shiny) } };
+}
+
+// The active space's "Pokédex" tab, or a new one.
+function openDex() {
+  const space = spaces().find((s) => s.active);
+  const tab = space?.tabs.find((t) => t.name === "Pokédex");
+  if (tab) run("tab.select", { id: tab.id });
+  else run("tab.new", { name: "Pokédex", mod: "pokemon-agents", props: { dex: true } });
 }
 
 const isShiny = (a) => state().shiny[slotOf(a)] === true;
@@ -195,6 +211,7 @@ export default class PokemonAgents extends View {
   init(_p, cx) {
     this.picker = !!props()?.picker;
     if (this.picker) return this.initPicker(cx);
+    if (props()?.dex) return this.initDex(cx);
     // The floating pet is gone: a pet window an older version kept closes itself.
     if (props()?.pet) { this.gone = true; closeOverlay(props().overlay); return; }
     this.width = 900;
@@ -203,17 +220,21 @@ export default class PokemonAgents extends View {
     this.mons = {}; // address -> { x, from, target, dir, moving, start, dur, pauseUntil, mood }
     this.sprites = {}; // sprite key ("25", or "25s" shiny) -> meta | "loading" | { error }
     this.noShiny = new Set(); // dex numbers with no shiny sheet: those use the usual colors
+    this.cries = new Map(); // dex number -> true (on disk) | "loading" | ms of the last failure
     this.hover = null;
     this.magick = null; // null: not checked yet
     cx.spawn(async (cx) => {
       this.magick = !!(await imageMagick());
       cx.notify();
+      // The picker's and the Pokédex's icons, made ahead so neither waits when it opens.
+      if (this.magick) await ensureIcons(LAST).catch(() => {});
     });
     cx.timer.every(250, (cx) => this.tick(cx));
     // keys.json: "alt-shift-p": "pokemon-agents.pick" chooses the focused agent's Pokémon.
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
+        if (c === "dex") { openDex(); continue; }
         if (c !== "pick") continue;
         const list = agents();
         const a = list.find((x) => x.focused) ?? list[0];
@@ -245,6 +266,39 @@ export default class PokemonAgents extends View {
       }
       cx.notify();
     });
+  }
+
+  // A Pokémon's cry on disk, for genz-toast to play when its agent finishes; Pikachu's too, for an
+  // agent with no Pokémon of its own. A failed download is tried again after a minute.
+  wantCry(id) {
+    const cur = this.cries.get(id);
+    if (cur === true || cur === "loading" || (typeof cur === "number" && Date.now() - cur < 60000)) return;
+    this.cries.set(id, "loading");
+    ensureCry(id, cryName(id)).then(() => this.cries.set(id, true), () => this.cries.set(id, Date.now()));
+  }
+
+  // The Pokédex: every Pokémon an agent has had, and every shiny one. The first time, the Pokémon
+  // agents had before (the saved picks) count too.
+  record(list, ids) {
+    const d = dexState();
+    const now = Date.now();
+    let changed = false;
+    if (!shared(DEX)) {
+      const s = state();
+      for (const [pane, id] of Object.entries(s.panes)) {
+        if (!HAS.has(id)) continue;
+        if (!d.seen[id]) d.seen[id] = now;
+        if (s.shiny[pane] === true && !d.shiny[id]) d.shiny[id] = now;
+      }
+      changed = true;
+    }
+    for (const a of list) {
+      const id = ids[a.address];
+      if (!HAS.has(id)) continue;
+      if (!d.seen[id]) { d.seen[id] = now; changed = true; }
+      if (isShiny(a) && !d.shiny[id]) { d.shiny[id] = now; changed = true; }
+    }
+    if (changed) setShared(DEX, d);
   }
 
   // New agents: their Pokémon, a level count from their current turn and a shiny roll. A pane
@@ -293,7 +347,9 @@ export default class PokemonAgents extends View {
     const tabs = tabsById();
     const { ids, fresh } = assign(list);
     this.remember(list, fresh, tabs); // keeps new agents' Pokémon stable, with a level and a shiny roll
+    this.record(list, ids);
     if (this.magick) for (const a of list) this.want(this.keyOf(a, ids[a.address]), cx);
+    for (const id of new Set([25, ...list.map((a) => ids[a.address])])) this.wantCry(id);
     const turns = turnsNow();
     const errs = erroredNow();
 
@@ -389,6 +445,7 @@ export default class PokemonAgents extends View {
 
   render(cx) {
     if (this.picker) return this.renderPicker(cx);
+    if (this.dexView) return this.renderDex(cx);
     if (this.gone) return div();
     return this.folded ? this.renderBar(cx) : this.renderStrip(cx);
   }
@@ -416,6 +473,18 @@ export default class PokemonAgents extends View {
       .on_click((_e, cx) => { cx.stop_propagation(); this.setFolded(!folded, cx); })
       .child(svg(`mods/pokemon-agents/${folded ? "chevron-up" : "chevron-down"}.svg`).size(12))
       .child(folded ? "Show" : "Hide");
+  }
+
+  dexButton(t) {
+    return h_flex().id("pokemon-dex").h(20).px(6).gap(4).flex_none().items_center().rounded(5)
+      .text_size(11).text_color(t.muted).bg(t.chrome).border(1).border_color(t.border)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .cursor_pointer()
+      .tooltip("Every Pokémon your agents have had")
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); openDex(); })
+      .child(svg("mods/pokemon-agents/pokeball.svg").size(12))
+      .child(`Pokédex ${Object.keys(dexState().seen).length}`);
   }
 
   // genz: where the active space runs, when that says something: another machine, a branch. It took the place of the
@@ -446,6 +515,7 @@ export default class PokemonAgents extends View {
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted)
         .child(list.length ? `Pokémon · ${list.length} agent${list.length === 1 ? "" : "s"}` : "Pokémon"))
       .when(calling > 0, (el) => el.child(div().px(6).rounded(7).bg(t.blocked).text_color("#ffffff").text_size(11).font_bold().child(`! ${calling}`)))
+      .child(this.dexButton(t))
       .child(this.foldButton(true, t));
   }
 
@@ -478,7 +548,7 @@ export default class PokemonAgents extends View {
       // the ground: a faint line the Pokémon stand on
       .child(div().absolute().left(0).right(0).top(ground + 4).h(1).bg(t.border));
     // Drawn last (below) so it sits above the Pokémon.
-    const fold = h_flex().absolute().top(6).right(8).gap(6).child(this.foldButton(false, t));
+    const fold = h_flex().absolute().top(6).right(8).gap(6).child(this.dexButton(t)).child(this.foldButton(false, t));
     // genz: machine and branch at the top left, across from Hide (the strip has no status bar under it).
     const info = this.whereInfo(t);
     const where = info && div().absolute().top(6).left(8).px(6).rounded(5).bg(t.chrome).max_w(Math.max(120, this.width - 170))
@@ -718,5 +788,72 @@ export default class PokemonAgents extends View {
           ),
         ),
       );
+  }
+
+  // ---- the Pokédex (a tab whose only pane is this mod, props { dex }) ----------------
+
+  initDex(cx) {
+    this.dexView = true;
+    this.icons = "loading";
+    const seen = dexState().seen;
+    // It opens on the generation of the Pokémon met last.
+    const last = Object.entries(seen).sort((x, y) => y[1] - x[1])[0];
+    this.gen = genOf(Number(last?.[0] ?? 1));
+    cx.spawn(async (cx) => {
+      try { await ensureIcons(LAST); this.icons = "ready"; } catch { this.icons = "failed"; }
+      cx.notify();
+    });
+  }
+
+  renderDex(cx) {
+    const t = theme();
+    const { seen, shiny } = dexState();
+    const caught = IDS.filter((id) => seen[id]).length;
+    const shinies = IDS.filter((id) => shiny[id]).length;
+    const g = GENS.find((x) => x.n === this.gen) ?? GENS[0];
+    const ids = IDS.filter((id) => id >= g.from && id <= g.to);
+    const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const day = (ms) => { const d = new Date(ms); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
+    const GOLD = "#e8b931";
+    return v_flex().id("pokedex").size_full().min_h(0).bg(t.background).px(24).pt(18).pb(8).gap(12)
+      .child(h_flex().items_end().justify_between().flex_none()
+        .child(v_flex().gap(2)
+          .child(div().text_size(18).font_semibold().text_color(t.foreground).child("Pokédex"))
+          .child(div().text_size(12).text_color(t.muted).child("Every Pokémon your agents have had. Right-click one on the strip to choose another.")))
+        .child(h_flex().gap(10).items_center().text_size(12.5)
+          .child(div().text_color(t.foreground).font_semibold().child(`${caught} / ${IDS.length} met`))
+          .when(shinies > 0, (el) => el.child(div().text_color(GOLD).child(`✦ ${shinies} shiny`)))))
+      .child(div().h(6).flex_none().rounded(3).bg(t.raised).overflow_hidden()
+        .child(div().h_full().rounded(3).bg(t.accent).w(`${Math.max(caught ? 1 : 0, Math.round((caught / IDS.length) * 1000) / 10)}%`)))
+      .child(h_flex().gap(6).flex_none().flex_wrap().children(GENS.map((x) => {
+        const on = x.n === this.gen;
+        const all = IDS.filter((id) => id >= x.from && id <= x.to);
+        const got = all.filter((id) => seen[id]).length;
+        return h_flex().id(`dex-gen-${x.n}`).px(9).py(4).gap(5).rounded(6).border_1()
+          .border_color(on ? t.accent : t.border).bg(on ? t.selected : "#00000000")
+          .text_size(11.5).text_color(on ? t.foreground : t.muted).cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { this.gen = x.n; cx.notify(); })
+          .child(`Gen ${x.n}`)
+          .child(div().text_color(got === all.length ? t.done : t.dim).child(`${got}/${all.length}`));
+      })))
+      .when(this.icons === "failed", (el) => el.child(div().text_size(11).text_color(t.muted).child("Couldn't get the icons; names only.")))
+      .child(div().id(`dex-grid-${g.n}`).flex_1().min_h(0).overflow_y_scrollbar().child(
+        h_flex().flex_wrap().gap(6).pb(12).children(ids.map((id) => {
+          const met = Boolean(seen[id]);
+          const gold = Boolean(shiny[id]);
+          const pic = this.icons !== "ready" ? div().w(80).h(60).flex_none()
+            : met ? image(iconPath(id)).w(80).h(60).flex_none()
+            : image(shadowPath(id)).w(80).h(60).flex_none().opacity(0.35);
+          return v_flex().id(`dex-${id}`).relative().w(96).h(112).flex_none().items_center().justify_center().gap(1)
+            .rounded(8).border_1().border_color(gold ? GOLD + "99" : met ? t.border : "#00000000")
+            .when(met, (el) => el.bg(t.raised))
+            .when(met, (el) => el.tooltip(`${nameOf(id)}: first met ${day(seen[id])}${gold ? `, shiny ${day(shiny[id])}` : ""}`))
+            .child(pic)
+            .child(div().text_size(9.5).text_color(t.dim).child(dexNo(id)))
+            .child(div().w_full().px(2).text_center().truncate().text_size(11).text_color(met ? t.foreground : t.dim).child(met ? nameOf(id) : "???"))
+            .when(gold, (el) => el.child(div().absolute().top(4).right(6).text_size(12).text_color(GOLD).child("✦")));
+        })),
+      ));
   }
 }

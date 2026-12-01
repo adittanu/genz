@@ -169,4 +169,7 @@ export const GENS = [
 export const genOf = (id) => (GENS.find((g) => id >= g.from && id <= g.to) ?? GENS[0]).n;
 
 export const nameOf = (id) => NAMES[id - 1] ?? `#${id}`;
+// Pokémon Showdown's id for a Pokémon, as its cry's file is named: lower case letters and digits
+// ("Mr. Mime" -> "mrmime", "Nidoran♀" -> "nidoranf", "Flabébé" -> "flabebe").
+export const cryName = (id) => nameOf(id).replace("♀", "f").replace("♂", "m").replace(/é/g, "e").replace(/[^A-Za-z0-9]/g, "").toLowerCase();
 export const dexNo = (id) => `#${String(id).padStart(3, "0")}`;

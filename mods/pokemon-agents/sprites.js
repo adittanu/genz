@@ -12,7 +12,8 @@ const PMD = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/spr
 // One sheet of 40x30 menu icons, 12 to a row, tile n (row by row from 0) is dex number n: every
 // generation in one download, in one pixel style.
 const ICON_SHEET = "https://play.pokemonshowdown.com/sprites/pokemonicons-sheet.png";
-const ICON_VERSION = 2; // 1 was PokeAPI's Gen 7 icons, for the first 151 only
+const ICON_VERSION = 3; // 1 was PokeAPI's Gen 7 icons, for the first 151 only; 3 adds the shadows
+const CRY_URL = "https://play.pokemonshowdown.com/audio/cries";
 // Bump when the GIF recipe changes, so old caches are rebuilt. 2: the extras below. 3: hurt, down.
 const VERSION = 3;
 
@@ -56,11 +57,11 @@ export async function imageMagick() {
   return tools;
 }
 
-async function im(kind, args) {
+async function im(kind, args, timeout = 30000) {
   const t = await imageMagick();
   if (!t) throw new Error("ImageMagick not found");
   const [cmd, ...pre] = t[kind];
-  const r = await exec(cmd, [...pre, ...args]);
+  const r = await exec(cmd, [...pre, ...args], { timeout });
   if (r.code !== 0) throw new Error(r.stderr.trim() || `${cmd} failed`);
   return r.stdout.trim();
 }
@@ -209,22 +210,57 @@ async function buildSprite(id, shiny) {
 }
 
 // The picker's menu icons, 80x60 (the sheet's 40x30 doubled): one download and one ImageMagick
-// run cut them all. `last` is the highest dex number; the tiles after it are other forms.
+// run cut them all. `last` is the highest dex number; the tiles after it are other forms. The
+// Pokédex shows a Pokémon not met yet as its shadow: the same tile in one flat gray.
 export const iconPath = (id) => `${DATA_REL}/icons/${id}.png`;
+export const shadowPath = (id) => `${DATA_REL}/icons/shadow/${id}.png`;
 
-export async function ensureIcons(last) {
+// One run at a time: the strip starts it when it loads, and a picker or Pokédex opened meanwhile
+// waits for the same one (a copy that closes cancels its own calls, the strip's stay).
+let iconsJob = null;
+export function ensureIcons(last) {
+  if (!iconsJob) iconsJob = buildIcons(last).finally(() => { iconsJob = null; });
+  return iconsJob;
+}
+
+async function buildIcons(last) {
   const dir = `${DATA}/icons`;
   const marker = `${dir}/ready-${ICON_VERSION}`;
   if (await have(marker)) return;
-  await fs.mkdir(dir, { recursive: true });
+  await fs.mkdir(dir, { recursive: true }).catch(() => {});
+  await fs.mkdir(`${dir}/shadow`, { recursive: true }).catch(() => {});
   const sheet = `${dir}/sheet.png`;
   await curl([[sheet, ICON_SHEET]]);
-  await im("convert", [sheet, "-crop", "40x30", "+repage", "-scale", "200%", "-scene", "0", `${dir}/%d.png`]);
-  for (const f of await fs.readdir(dir)) {
-    const m = /^(\d+)\.png$/.exec(f);
-    if (m && (Number(m[1]) < 1 || Number(m[1]) > last)) await fs.unlink(`${dir}/${f}`).catch(() => {});
+  // Only the rows up to the last Pokémon (the rest are other forms), and longer than exec's usual
+  // 30 s: a thousand small files a run is slow while antivirus looks at each.
+  const rows = [sheet, "-crop", `480x${Math.ceil((last + 1) / 12) * 30}+0+0`, "+repage"];
+  const tiles = ["-crop", "40x30", "+repage", "-scale", "200%", "-scene", "0"];
+  await im("convert", [...rows, ...tiles, `${dir}/%d.png`], 180000);
+  await im("convert", [...rows, "-fill", "#808080", "-colorize", "100", ...tiles, `${dir}/shadow/%d.png`], 180000);
+  for (const d of [dir, `${dir}/shadow`]) {
+    for (const f of await fs.readdir(d)) {
+      const m = /^(\d+)\.png$/.exec(f);
+      if (m && (Number(m[1]) < 1 || Number(m[1]) > last)) await fs.unlink(`${d}/${f}`).catch(() => {});
+    }
   }
   await fs.unlink(sheet).catch(() => {});
-  await fs.unlink(`${dir}/ready`).catch(() => {});
+  for (const old of ["ready", "ready-2"]) await fs.unlink(`${dir}/${old}`).catch(() => {});
   await fs.writeFile(marker, String(Date.now()));
+}
+
+// An agent's Pokémon cries when the agent finishes (genz-toast plays it, in place of Herdr's
+// chime): Pokémon Showdown's cry, downloaded once for each Pokémon that shows on the strip.
+export const cryPath = (id) => `${DATA}/cries/${id}.mp3`;
+const crying = new Map();
+export function ensureCry(id, slug) {
+  if (!crying.has(id)) {
+    crying.set(id, (async () => {
+      const file = cryPath(id);
+      if (await have(file)) return file;
+      await fs.mkdir(`${DATA}/cries`, { recursive: true });
+      await curl([[file, `${CRY_URL}/${slug}.mp3`]]);
+      return file;
+    })().finally(() => crying.delete(id)));
+  }
+  return crying.get(id);
 }

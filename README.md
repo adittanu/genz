@@ -21,6 +21,10 @@
 - **Spaces with worktrees.** Colored avatars, repo and branch tails (`↑2 ↓1`), worktrees nested under their repo, machine groups when you use ssh machines.
 - **A calm tab bar.** It shows the tab you're on and the tabs that need you; the rest fold into a `+N` list. You go between agents from the sidebar, where every one already has a card.
 - **Windows notifications while you're elsewhere.** Herdr plays a sound and shows a toast inside its window when an agent finishes or needs you. While another app is in front (or Herdr is minimized), `genz-toast` also hands that alert to Windows, so it pops up over your browser and waits in the Action Center. Clicking it brings Herdr forward on that agent. Inside the window nothing changes.
+- **Its Pokémon cries when an agent finishes.** In place of Herdr's chime you hear that agent's Pokémon, so you know which one is done without looking. Needs Herdr's done sound set to the silent file (see Install).
+- **While you were away.** Back in Herdr after two minutes or more in another app, a small window lists the agents that finished or need you meanwhile, each with what it said; click one to go there.
+- **Reply from the card.** Hover an agent in the sidebar and press the reply arrow: a box opens under its card, and what you type goes to that agent (Enter) without leaving the tab you're on.
+- **Pokédex.** A tab with every Pokémon your agents have had, by generation, the rest as shadows, and the shiny ones marked (the `Pokédex` button on the strip).
 - **Alerts that say what happened.** The toast (in the window and in Windows) shows the start of the agent's last answer, or the question it waits on, instead of the space and terminal. While Herdr is behind another app its taskbar button also flashes until you come back, and the window title counts what waits for you (`Herdr · 2 need you · 1 done`), so Alt-Tab shows it too.
 - **One name per agent.** Tabs name themselves after the agent's session title and keep following it (never touching tabs you named), and the agent's card and Pokémon use that same name.
 - **Pane headers on hover.** The `Claude Code · folder` header with split, zoom and close shows only while the pointer is on the pane.
@@ -38,7 +42,7 @@ genz/
 ├─ mods/
 │  ├─ genz-chrome/   brand row + footer
 │  ├─ genz-spaces/   spaces list
-│  ├─ genz-agents/   agents list, Terminals group, Settled shelf
+│  ├─ genz-agents/   agents list, Terminals group, Settled shelf, reply from a card
 │  ├─ genz-tabs/     tab bar
 │  ├─ genz-toast/    notifications: Herdr's toast, plus a Windows notification while Herdr isn't in front
 │  ├─ projects/      helper: projects, worktrees, new-agent flow, menus, peek
@@ -47,7 +51,7 @@ genz/
 │  ├─ apple-notes/   helper: notes window
 │  ├─ insights/      helper: usage analytics tab
 │  ├─ ssh-hosts/     helper: SSH host manager tab
-│  └─ pokemon-agents/ a strip where each agent roams as a pixel Pokémon (any of the 974 from Gen 1 to 9 that SpriteCollab animates; right-click one to choose, by generation or by name; it gains two levels for every turn its agent finishes and evolves at the right level, one in a hundred is shiny, and it falls over when its agent hits an error): it walks and shows off moves while its agent works, hops when it needs you, celebrates when it's done, and sits about, then naps, when idle (Hide/Show on the strip folds it; Poké Ball button or ctrl-shift-y hides it)
+│  └─ pokemon-agents/ a strip where each agent roams as a pixel Pokémon (any of the 974 from Gen 1 to 9 that SpriteCollab animates; right-click one to choose, by generation or by name; it cries when its agent finishes; a Pokédex tab keeps every one your agents have had; it gains two levels for every turn its agent finishes and evolves at the right level, one in a hundred is shiny, and it falls over when its agent hits an error): it walks and shows off moves while its agent works, hops when it needs you, celebrates when it's done, and sits about, then naps, when idle (Hide/Show on the strip folds it; Poké Ball button or ctrl-shift-y hides it)
 ├─ RECIPE.md                    a brief another agent can build the layout from
 └─ preview.png
 ```
@@ -70,6 +74,8 @@ H=~/.config/herdr-app
 mkdir -p "$H/backgrounds"
 cp layouts/* "$H/layouts/"
 cp backgrounds/* "$H/backgrounds/"
+mkdir -p "$H/sounds" && cp sounds/* "$H/sounds/"
+# for the Pokémon cries: in settings.json, "sounds": { "enabled": true, "done": "sounds/genz-silence.mp3" }
 cp -rn mods/* "$H/mods/"          # -n: never overwrite a mod you already have
 # merge keys.json into your own keys.json by hand
 herdr-app check "$H/mods/genz-agents"   # repeat for each mod
@@ -84,6 +90,7 @@ $H = "$HOME\.config\herdr-app"
 New-Item -ItemType Directory -Force "$H\backgrounds" | Out-Null
 Copy-Item layouts\* "$H\layouts\" -Force
 Copy-Item backgrounds\* "$H\backgrounds\" -Force
+New-Item -ItemType Directory -Force "$H\sounds" | Out-Null; Copy-Item sounds\* "$H\sounds\" -Force
 Get-ChildItem mods -Directory | Where-Object { -not (Test-Path "$H\mods\$($_.Name)") } | Copy-Item -Destination "$H\mods" -Recurse
 herdr-app do layout.switch --name genz
 ```
@@ -107,7 +114,7 @@ Parked agents are stored in the mod's localStorage (`parked`): title, agent, fol
 
 ## Good to know before you install
 
-- **Network:** the Quota panel talks to the 9Router URL you type in; its password is saved as plain text in `data/9router-quota.json`. The Pokémon strip downloads each Pokémon's sprite sheets from GitHub (PMDCollab SpriteCollab) the first time it shows, and its picker downloads one icon sheet from play.pokemonshowdown.com.
+- **Network:** the Quota panel talks to the 9Router URL you type in; its password is saved as plain text in `data/9router-quota.json`. The Pokémon strip downloads each Pokémon's sprite sheets from GitHub (PMDCollab SpriteCollab) the first time it shows, and its picker downloads one icon sheet from play.pokemonshowdown.com, where each Pokémon's cry comes from too.
 - **Programs it runs:** `git`, `hc`, `curl` (Quota), `claude` (only if you use the branch-naming feature). On Windows the layout and its helper mods need no POSIX tools: folders, files and waits go through Herdr's `fs` and PowerShell. `sh` is only used to reach other ssh machines.
 - **Windows notifications:** `genz-toast` compiles `notify.cs` once with .NET Framework's `csc.exe` and registers a `herdr-genz:` link for your user (`HKCU\Software\Classes\herdr-genz`); a notification click opens that link. It only ever shows an agent, so a `herdr-genz:` link a web page opens can do nothing else. Delete that key if you remove the mod.
 - **Files outside its folder:** Insights reads your Claude and Codex session logs (`~/.claude/projects`, `~/.codex/sessions`) to build usage numbers. The `projects` mod can start Claude to name branches, and writes under `data/projects/`.
@@ -130,6 +137,10 @@ Built on Herdr's `main` layout and shipped mods. The Settled idea follows T3 Cod
 - Tab ikut foldernya: kalau terminal sebuah tab diam 5 detik di folder di luar space-nya (misalnya setelah `cd`), tab pindah ke space folder itu, dan space baru dibuat bila belum ada. Tab tidak dipindah saat agent-nya bekerja atau menunggu kamu. Tombol folder di header Spaces mematikannya.
 - Notifikasi Windows: saat kamu sedang di browser atau app lain (atau Herdr diminimize), agent yang selesai atau butuh kamu juga muncul sebagai notifikasi Windows, bukan cuma bunyi. Klik notifikasinya untuk kembali ke Herdr, langsung ke agent itu. Selama Herdr ada di depan, cukup toast Herdr seperti biasa.
 - Strip Pokémon sekarang memakai semua generasi (Gen 1 sampai 9, 974 Pokémon yang punya animasi jalan di SpriteCollab). Klik kanan sebuah Pokémon untuk memilih: pilih generasinya, atau cari nama atau nomornya.
+- Saat agent selesai, yang terdengar suara khas Pokémon-nya, bukan bunyi standar Herdr (perlu `sounds.done` di settings.json diarahkan ke `sounds/genz-silence.mp3`).
+- Kembali ke Herdr setelah 2 menit atau lebih di app lain: jendela kecil "While you were away" mendaftar agent yang selesai atau butuh kamu, lengkap dengan ringkasannya. Klik untuk ke agent itu.
+- Balas dari kartu: arahkan kursor ke agent di sidebar, klik panah balas, ketik, Enter. Pesannya terkirim ke agent itu tanpa pindah tab.
+- Pokédex: tombol `Pokédex` di strip membuka tab berisi semua Pokémon yang pernah dimiliki agent kamu, per generasi; yang belum pernah muncul tampil sebagai bayangan.
 - Notifikasi sekarang berisi awal jawaban terakhir agent (atau pertanyaan yang ditunggunya), bukan cuma nama space. Selama Herdr di belakang app lain, tombol Herdr di taskbar berkedip sampai kamu kembali, dan judul window-nya menghitung agent yang menunggu (`Herdr · 2 need you · 1 done`).
 - Pokémon ikut tumbuh: tiap giliran agent selesai menambah 2 level, dan di level yang pas ia berevolusi (Charmander di Lv 16, Charmeleon di Lv 36). Satu dari seratus muncul shiny. Kalau agent-nya error, Pokémon-nya jatuh dan rebahan sampai agent jalan lagi.
 - Agent keluar dari Settled sendiri kalau bekerja lagi, butuh kamu, atau menyelesaikan giliran baru.
