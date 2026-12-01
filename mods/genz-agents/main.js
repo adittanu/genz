@@ -189,16 +189,19 @@ function showList(id) {
   run("layout.resize", { id, weight: 1 });
   run("layout.resize", { id: id === "spaces" ? "agents" : "spaces", px: 0 });
 }
+// genz: segmented switches sit in a black track (35% black over the sidebar) with a hairline edge.
+const TRACK = { bg: "#00000059" };
 function listSwitch(own, t, { spaces: nSpaces, blocked, working }) {
   const on = listShown() ?? own;
   const seg = (id, label, extra) => h_flex().id(`list-${id}`).h(22).px(8).gap(6).flex_none().items_center().rounded(5)
     .text_color(on === id ? t.foreground : t.dim)
-    .when(on === id, (e) => e.bg(t.raised))
+    .when(on === id, (e) => e.bg(t.raised).shadow_sm())
     .when(on !== id, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(() => showList(id)))
     .child(label).children(extra);
   const count = (n, color, mark) => h_flex().flex_none().gap(3).items_center().text_size(10.5).font_medium().text_color(color)
     .when(Boolean(mark), (e) => e.child(mark)).child(String(n));
-  return h_flex().flex_none().gap(1).p(2).rounded(7).bg(t.hover)
+  // genz: a black track with a hairline edge (TRACK), the shown list raised on it.
+  return h_flex().flex_none().gap(1).p(2).rounded(7).bg(TRACK.bg).border_1().border_color(t.border)
     .child(seg("spaces", "Spaces", [count(nSpaces, t.dim)]))
     .child(seg("agents", "Agents", [
       ...(blocked > 0 ? [count(blocked, t.blocked, div().size(6).rounded(3).bg(t.blocked))] : []),
@@ -1408,11 +1411,11 @@ export default class Agents extends View {
         .child(listSwitch("agents", t, { spaces: spaces().length, blocked: nBlocked, working: nWorking }))
         .child(div().flex_1())
         .child(headerButton("ag-find", "mods/workspace-chrome/search.svg", "Switch agent or terminal (⌃⇧A)", t, () => run("projects.switch")))
-        .child(h_flex().gap(1).p(2).mx(2).rounded(7).bg(t.hover).children(SORTS.map((s) => {
+        .child(h_flex().gap(1).p(2).mx(2).rounded(7).bg(TRACK.bg).border_1().border_color(t.border).children(SORTS.map((s) => {
           const on = s.id === sort.id;
           return div().id(`seg-${s.id}`).size(20).flex_none().flex().items_center().justify_center().rounded(5)
             .text_color(on ? t.foreground : t.dim)
-            .when(on, (e) => e.bg(t.raised))
+            .when(on, (e) => e.bg(t.raised).shadow_sm())
             .when(!on, (e) => e.hover((x) => x.text_color(t.foreground)))
             .tooltip(s.label).on_click(() => setShared("agents.sort", s.id))
             .child(svg(`mods/workspace-chrome/${s.icon}.svg`).size(13));

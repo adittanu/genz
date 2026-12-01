@@ -18,8 +18,9 @@ function find(node, id) {
 const hex = (c) => typeof c === "string" && /^#[0-9a-f]{6}/i.test(c);
 const alpha = (c, a) => (hex(c) ? `${c.slice(0, 7)}${Math.round(a * 255).toString(16).padStart(2, "0")}` : c);
 const BRAND_FONT = "Geist"; // ships with Herdr
-// Kreat's own blue (a brand keeps its color under any theme): the tile runs from sky to deep sea.
-const BRAND = { light: "#5ab8ff", deep: "#1f4fd1", glow: "#3d8bff" };
+// Kreat in black: a matte black tile with a faint metal sheen at the top and a hairline edge, the
+// mark in near-white. No color and no glow; the tile stays black under any theme.
+const INK = { top: "#2b2c31", bottom: "#09090b", edge: "#ffffff1f", sheen: "#ffffff38", mark: "#f4f4f5" };
 // A gradient is painted as a path (an element's bg takes only a color). Coordinates are fractions
 // of the element, so they follow zoom: a rectangle, and a rounded one (corner r, in % of the side).
 const RECT = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
@@ -125,25 +126,23 @@ export default class WorkspaceChrome extends View {
     }
     syncTitle();
     // genz: the brand row paints itself (the layout block has no background): the sidebar's own
-    // color with a soft glow of Kreat's blue from the left, and a hairline under it that fades from
-    // that blue into the border. On it, the Kreat mark in an app-icon tile (sky to deep blue, with a
-    // light edge) and the name in Geist; the sidebar toggle at the right.
+    // color and a 1 px `border` line under it. On it, the Kreat mark in a black app-icon tile (see
+    // INK) and the name in Geist; the sidebar toggle at the right.
     const toggle = div().id("sidebar-toggle").size(26).flex_none().flex().items_center().justify_center().rounded(7)
-      .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(toggleSidebar).tooltip("Toggle sidebar")
       .child(svg(ICON("sidebar")).size(15));
     return div().relative().size_full().bg(t.chrome)
-      .child(paint(RECT(), Background.stop(alpha(BRAND.glow, 0.12), 0), Background.stop(alpha(BRAND.glow, 0), 0.6), 90))
-      .child(div().absolute().left(0).right(0).bottom(0).h(1)
-        .child(paint(RECT(), Background.stop(alpha(BRAND.glow, 0.55), 0), Background.stop(t.border, 0.55), 90)))
+      .child(div().absolute().left(0).right(0).bottom(0).h(1).bg(t.border))
       .child(h_flex().absolute().inset_0().pl(collapsed ? 9 : 14).pr(10).gap(10).items_center()
         .when(window()?.platform === "macos" && !collapsed, el => el.pl(76))
         .when(!collapsed, el => el
           .child(div().relative().size(24).flex_none().rounded(7).flex().items_center().justify_center().shadow_sm()
-            .child(paint(ROUND(29), BRAND.light, BRAND.deep, 145))
-            .child(div().absolute().top(0).left(0).size_full().rounded(7).border_1().border_color(alpha("#ffffff", 0.18)))
-            .child(svg("mods/genz-chrome/kreat-tile.svg").size(15).text_color("#ffffff")))
-          .child(div().flex_1().min_w(0).truncate().font_family(BRAND_FONT).font_semibold().text_size(14.5)
+            .child(paint(ROUND(29), INK.top, INK.bottom, 180))
+            .child(div().absolute().top(0).left(0).size_full().rounded(7).border_1().border_color(INK.edge))
+            .child(div().absolute().top(1).left(6).right(6).h(1).rounded_full().bg(INK.sheen))
+            .child(svg("mods/genz-chrome/kreat-tile.svg").size(14).text_color(INK.mark)))
+          .child(div().flex_1().min_w(0).truncate().font_family(BRAND_FONT).font_semibold().text_size(14)
             .text_color(t.foreground).child("Kreat")))
         .when(!(collapsed && window()?.platform === "macos"), el => el.child(toggle)));
   }

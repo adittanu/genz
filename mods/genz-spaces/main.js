@@ -43,16 +43,19 @@ function showList(id) {
   run("layout.resize", { id, weight: 1 });
   run("layout.resize", { id: id === "spaces" ? "agents" : "spaces", px: 0 });
 }
+// genz: segmented switches sit in a black track (35% black over the sidebar) with a hairline edge.
+const TRACK = { bg: "#00000059" };
 function listSwitch(own, t, { spaces: nSpaces, blocked, working }) {
   const on = listShown() ?? own;
   const seg = (id, label, extra) => h_flex().id(`list-${id}`).h(22).px(8).gap(6).flex_none().items_center().rounded(5)
     .text_color(on === id ? t.foreground : t.dim)
-    .when(on === id, (e) => e.bg(t.raised))
+    .when(on === id, (e) => e.bg(t.raised).shadow_sm())
     .when(on !== id, (e) => e.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_click(() => showList(id)))
     .child(label).children(extra);
   const count = (n, color, mark) => h_flex().flex_none().gap(3).items_center().text_size(10.5).font_medium().text_color(color)
     .when(Boolean(mark), (e) => e.child(mark)).child(String(n));
-  return h_flex().flex_none().gap(1).p(2).rounded(7).bg(t.hover)
+  // genz: a black track with a hairline edge (TRACK), the shown list raised on it.
+  return h_flex().flex_none().gap(1).p(2).rounded(7).bg(TRACK.bg).border_1().border_color(t.border)
     .child(seg("spaces", "Spaces", [count(nSpaces, t.dim)]))
     .child(seg("agents", "Agents", [
       ...(blocked > 0 ? [count(blocked, t.blocked, div().size(6).rounded(3).bg(t.blocked))] : []),
