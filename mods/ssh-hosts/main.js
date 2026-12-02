@@ -1,16 +1,23 @@
 // SSH Hosts: a host manager that lives in its own tab.
-// Left: All / Recent / groups. Middle: search + a dense, keyboard-driven host list.
+// One list: the hosts you used last on top, then every group as a section that folds.
 // Right: the selected host (connect, split, copy, edit), the host form, or Import / Export.
-// Enter connects, Shift+Enter splits, double click connects. Hosts live in <appHome>/data/ssh-hosts.json.
+// A press selects a row, a double press or Enter connects, Shift+Enter splits.
+// Hosts live in <appHome>/data/ssh-hosts.json.
+//
+// Speed. The rows are plain elements built in render(), which runs only after cx.notify() and
+// live-data changes. A virtual list's row renderer runs inside layout passes instead, and it
+// cannot hold per-row handlers. Everything a row shows is worked out once per change of the
+// hosts, the search, the folds or the display mode (model()), so a render only builds elements.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { run, hc, exec, window, terminals, focused, shared, setShared, theme, appHome, home, readTextFile, writeTextFile, notify, nextCommand, pickFolder } from "herdr";
+import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
+import { run, hc, exec, window, terminals, focused, shared, setShared, theme, settings, appHome, home, readTextFile, writeTextFile, notify, nextCommand, pickFolder } from "herdr";
 import { fromLiteTerm, mergeHosts, toLiteTerm } from "./liteterm.js";
 
 const ICON = (n) => `mods/ssh-hosts/${n}.svg`;
-const ROW_H = 54;
-const RECENT = "\u0000recent"; // the Recent view's group key; no real group can be named this
+const CLEAR = "#00000000";
+const RECENT_MAX = 4; // cards in the Recent strip
+const ROW_MAX = 400; // rows built at once; a search finds the rest
 const FIELDS = [
   ["label", "Label", "prod-api"],
   ["host", "Address", "203.0.113.10 or example.com"],
@@ -61,10 +68,16 @@ const shellLine = (argv) => argv.map((a) => (/^[\w@%+=:,./~-]+$/.test(a) ? a : `
 const target = (h) => (h.alias && !h.host ? h.alias : `${h.user ? h.user + "@" : ""}${h.host}${h.port && h.port !== "22" ? ":" + h.port : ""}`);
 const authOf = (h) => (h.identity ? "key" : h.password ? "password" : "default");
 const expand = (p) => String(p ?? "").trim().replace(/^~(?=$|[\\/])/, home());
+const groupOf = (h) => h.group || "Ungrouped";
+// Natural, case-blind order: "web-2" before "web-10".
+const sortKey = (s) => String(s ?? "").toLowerCase().replace(/\d+/g, (d) => d.padStart(10, "0"));
 
+// Two letters for the avatar. A bare address gets none: the avatar shows a server instead of "12".
 function initials(text) {
-  const parts = String(text ?? "").split(/[\s._\-:@/]+/).filter(Boolean);
-  if (!parts.length) return "?";
+  const s = String(text ?? "").trim();
+  if (!s || /^[\d.:[\]]+$/.test(s)) return null;
+  const parts = s.split(/[\s._\-:@/]+/).filter(Boolean);
+  if (!parts.length) return null;
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
@@ -99,14 +112,6 @@ function dummyPick(list, index) {
 const dummyLabel = (index) => dummyPick(DUMMY_LABELS, index);
 const dummyUser = (index) => DUMMY_USERS[index % DUMMY_USERS.length];
 const dummyAddress = (index) => `10.${(index % 8) + 1}.${(index % 16) + 1}.${(index % 200) + 10}`;
-function dummyGroupName(hosts, name) {
-  const names = [];
-  for (const h of hosts) {
-    const g = h.group || "Ungrouped";
-    if (!names.includes(g)) names.push(g);
-  }
-  return dummyPick(DUMMY_GROUPS, Math.max(0, names.indexOf(name || "Ungrouped")));
-}
 
 const IPV4 = /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
@@ -167,21 +172,24 @@ function keep(key, value) {
 export default class SshHosts extends View {
   init(_props, cx) {
     this.hosts = [];
+    this.rev = 0; // goes up on every change to this.hosts; model() rebuilds on it
+    this.cache = null;
     this.raw = null; // file text as last read, for writeTextFile's check
     this.loaded = false;
     this.query = "";
-    this.group = null; // null = all hosts, RECENT, or a group name
     this.selected = null; // index into this.hosts
-    this.sort = store("sort", "name"); // name | recent
     this.panel = null; // null (details) | "form" | "transfer"
     this.size = null;
-    this.lastClick = null; // { key, at } for double click on a row
     this.undo = null; // { entry, index, id }
     this.copied = null; // index whose command was just copied
     this.error = "";
     this.focusedField = null;
     this.handle = cx.focus_handle();
-    this.scroll = VirtualListScrollHandle.new();
+    this.scroll = ScrollHandle.new();
+    let folded = [];
+    try { folded = JSON.parse(store("folded", "[]")); } catch {}
+    this.folded = new Set(Array.isArray(folded) ? folded : []);
+    this.foldRev = 0;
 
     // Import / Export
     this.busy = false;
@@ -199,17 +207,20 @@ export default class SshHosts extends View {
     this.lookupGen = 0;
     this.lookupWait = 0;
 
-    this.search = this.field({ placeholder: "Search label, address, user or group" }, "search", cx);
+    this.search = this.field({ placeholder: "Search by name, address, user or group" }, "search", cx);
     this.search.on("change", (_e, cx) => {
       this.query = this.search.value();
       this.scheduleLookup(cx);
-      const first = this.query.trim() ? this.filtered()[0] : null;
-      if (first) { this.selected = first.i; this.scroll.scroll_to_item(0); }
+      if (this.query.trim()) {
+        const first = this.model().rows[0];
+        if (first !== undefined) { this.selected = first; this.scroll.scroll_to_item(0); }
+      }
       cx.notify();
     });
     this.search.on("submit", (e, cx) => {
-      const row = this.current() ?? this.filtered()[0];
-      if (row) this.connect(row.h, e?.shift ? "split" : "tab", cx);
+      const m = this.model();
+      const i = this.current(m) ?? m.rows[0];
+      if (i !== undefined && i !== null) this.connect(this.hosts[i], e?.shift ? "split" : "tab", cx);
     });
 
     // Host form
@@ -236,6 +247,7 @@ export default class SshHosts extends View {
       this.raw = await readTextFile(this.file()).catch(() => null);
       try { this.hosts = this.raw ? JSON.parse(this.raw).hosts ?? [] : []; } catch { this.hosts = []; }
       this.loaded = true;
+      this.changed();
       cx.notify();
     });
     cx.spawn(async (cx) => {
@@ -257,6 +269,7 @@ export default class SshHosts extends View {
 
   file() { return `${appHome()}/data/ssh-hosts.json`; }
   sep() { return window()?.platform === "windows" ? "\\" : "/"; }
+  changed() { this.rev += 1; }
 
   async persist() {
     const text = JSON.stringify({ hosts: this.hosts }, null, 2);
@@ -273,43 +286,137 @@ export default class SshHosts extends View {
     cx.spawn(async (cx) => { await this.persist(); cx.notify(); });
   }
 
+  // ---- privacy ----
+
+  // Display mode: normal, blur, or dummy. Shared across copies and kept between runs.
+  // Older installs stored `true` for blur.
+  viewMode() {
+    const v = shared("ssh-hosts.privacy");
+    if (v === true || v === "blur") return "blur";
+    if (v === "dummy") return "dummy";
+    return "normal";
+  }
+
+  cyclePrivacy() {
+    const next = PRIVACY_MODES[(PRIVACY_MODES.indexOf(this.viewMode()) + 1) % PRIVACY_MODES.length];
+    setShared("ssh-hosts.privacy", next === "normal" ? false : next);
+    const hidden = next !== "normal";
+    for (const key of MASKED_FIELDS) this.inputs[key].set_masked(hidden);
+  }
+
+  sessionName(h) {
+    const mode = this.viewMode();
+    if (mode === "blur") return "ssh session";
+    if (mode === "dummy") return dummyLabel(Math.max(0, this.hosts.indexOf(h)));
+    return h.label || target(h);
+  }
+
   // ---- data ----
 
-  groups() {
-    const m = new Map();
-    for (const h of this.hosts) m.set(h.group || "Ungrouped", (m.get(h.group || "Ungrouped") ?? 0) + 1);
-    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }));
+  groupColor(t, name) {
+    const palette = [t.ansi4, t.ansi5, t.ansi6, t.ansi2, t.ansi3, t.ansi1, t.ansi12, t.ansi13, t.ansi14, t.ansi10].filter(Boolean);
+    return palette.length ? palette[hash(name || "Ungrouped") % palette.length] : t.accent;
   }
 
-  recentCount() { return this.hosts.filter((h) => h.lastUsed).length; }
+  // Everything the list shows, worked out once per change. Cached on a key, so a render that
+  // follows a click, a key or a live-data change reuses it.
+  model(t = theme(), mode = this.viewMode()) {
+    const look = this.lookup;
+    const key = [this.rev, mode, this.query, look ? `${look.name}:${look.status}:${look.ips.join(",")}` : "", this.foldRev,
+      Math.floor(Date.now() / 60000), t.ansi4, t.ansi1, t.accent].join("|");
+    if (this.cache?.key === key) return this.cache;
 
-  filtered() {
+    const hosts = this.hosts;
+    const groupNames = [];
+    for (const h of hosts) if (!groupNames.includes(groupOf(h))) groupNames.push(groupOf(h));
+    const shownGroup = (g) => (mode === "dummy" ? dummyPick(DUMMY_GROUPS, Math.max(0, groupNames.indexOf(g))) : g);
+
+    const view = hosts.map((h, i) => {
+      const g = groupOf(h);
+      const s = mode === "dummy"
+        ? { label: dummyLabel(i), target: `${dummyUser(i)}@${dummyAddress(i)}`, host: dummyAddress(i), user: dummyUser(i), identity: h.identity ? "~/.ssh/id_ed25519" : "" }
+        : { label: h.label || target(h), target: target(h), host: h.host || h.alias || "", user: h.user || "", identity: h.identity || "" };
+      return {
+        ...s,
+        port: h.port || "22",
+        group: shownGroup(g),
+        hidden: mode === "blur",
+        mark: mode === "blur" ? null : initials(s.label),
+        color: this.groupColor(t, g),
+        tint: this.groupColor(t, g) + "24",
+        auth: authOf(h),
+        ago: ago(h.lastUsed, true),
+        agoLong: ago(h.lastUsed, false),
+        sort: sortKey(h.label || target(h)),
+      };
+    });
+
     const tokens = this.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const searching = tokens.length > 0;
     const name = domainOf(this.query);
-    const found = name && this.lookup?.name === name && this.lookup.status === "done" ? new Set(this.lookup.ips) : null;
-    const recent = this.group === RECENT;
-    const rows = this.hosts
-      .map((h, i) => ({ h, i }))
-      .filter(({ h }) => {
-        if (found && this.sharesAddress(h, found)) return true;
-        const inGroup = this.group === null || (recent ? Boolean(h.lastUsed) : (h.group || "Ungrouped") === this.group);
-        const hay = [h.label, h.host, h.user, h.group, h.alias, h.port].map((v) => String(v ?? "").toLowerCase()).join(" ");
-        return inGroup && tokens.every((tok) => hay.includes(tok));
-      })
-      .map((row) => {
-        const addr = (row.h.host || "").trim().toLowerCase();
-        const byIp = Boolean(found && this.sharesAddress(row.h, found) && addr !== name);
-        return { ...row, via: byIp ? `${name} is on this server` : null };
-      });
-    const byName = (a, b) => String(a.h.label || target(a.h)).localeCompare(String(b.h.label || target(b.h)), undefined, { sensitivity: "base", numeric: true });
-    if (recent || this.sort === "recent") rows.sort((a, b) => (b.h.lastUsed ?? 0) - (a.h.lastUsed ?? 0) || byName(a, b));
-    else rows.sort(byName);
-    return rows;
+    const found = name && look?.name === name && look.status === "done" ? new Set(look.ips) : null;
+    const via = new Map();
+    const match = [];
+    hosts.forEach((h, i) => {
+      if (found && this.sharesAddress(h, found)) {
+        match.push(i);
+        if ((h.host || "").trim().toLowerCase() !== name) via.set(i, `${name} is on this server`);
+        return;
+      }
+      if (!searching) { match.push(i); return; }
+      const hay = [h.label, h.host, h.user, h.group, h.alias, h.port].map((v) => String(v ?? "").toLowerCase()).join(" ");
+      if (tokens.every((tok) => hay.includes(tok))) match.push(i);
+    });
+
+    // Sections: groups A to Z, Ungrouped last; hosts A to Z inside each.
+    const byGroup = new Map();
+    for (const i of match) {
+      const g = groupOf(hosts[i]);
+      if (!byGroup.has(g)) byGroup.set(g, []);
+      byGroup.get(g).push(i);
+    }
+    const sections = [...byGroup.entries()]
+      .map(([g, list]) => ({
+        key: g,
+        name: shownGroup(g),
+        color: this.groupColor(t, g),
+        hosts: list.sort((a, b) => (view[a].sort < view[b].sort ? -1 : view[a].sort > view[b].sort ? 1 : a - b)),
+        folded: !searching && this.folded.has(g),
+      }))
+      .sort((a, b) => (a.key === "Ungrouped") - (b.key === "Ungrouped") || (sortKey(a.key) < sortKey(b.key) ? -1 : 1));
+
+    const recent = searching || hosts.length < 6 ? [] : hosts
+      .map((h, i) => [h.lastUsed ?? 0, i])
+      .filter(([at]) => at > 0)
+      .sort((a, b) => b[0] - a[0])
+      .slice(0, RECENT_MAX)
+      .map(([, i]) => i);
+
+    // The scroll area's children, in order. A row's place here is what scroll_to_item takes.
+    const order = [];
+    const rows = [];
+    const childOf = new Map();
+    let cut = 0;
+    if (recent.length) order.push({ kind: "recent" });
+    sections.forEach((s, n) => {
+      order.push({ kind: "head", s, first: n === 0 && !recent.length });
+      if (s.folded) return;
+      for (const i of s.hosts) {
+        if (rows.length >= ROW_MAX) { cut += 1; continue; }
+        childOf.set(i, order.length);
+        order.push({ kind: "row", i });
+        rows.push(i);
+      }
+    });
+    if (cut) order.push({ kind: "more", n: cut });
+
+    this.cache = { key, mode, view, via, match: new Set(match), sections, recent, order, rows, childOf, searching, name };
+    return this.cache;
   }
 
-  current() {
-    if (this.selected === null) return null;
-    return this.filtered().find((r) => r.i === this.selected) ?? null;
+  // The selected host, while the search still shows it.
+  current(m) {
+    return this.selected !== null && m.match.has(this.selected) ? this.selected : null;
   }
 
   sharesAddress(h, ips) {
@@ -363,10 +470,19 @@ export default class SshHosts extends View {
     });
   }
 
+  clearSearch() {
+    this.search.set_value("");
+    this.query = "";
+    this.lookup = null;
+    this.lookupGen += 1;
+  }
+
   // ---- actions ----
 
   connect(h, place, cx) {
+    if (!h) return;
     h.lastUsed = Date.now();
+    this.changed();
     this.saveLater(cx);
     const argv = sshArgv(h);
     const known = h.password ? new Set(terminals().map((t) => t.address)) : null;
@@ -419,34 +535,43 @@ export default class SshHosts extends View {
     cx.notify();
   }
 
-  select(i, cx, scroll) {
+  // A press on a row: select at once (on the press, not the release), connect on the second.
+  press(i, e, cx) {
+    if ((e?.click_count ?? 1) >= 2) { this.connect(this.hosts[i], e?.modifiers?.shift ? "split" : "tab", cx); return; }
     this.selected = i;
     if (this.panel === "form") this.panel = null;
-    if (scroll) {
-      const at = this.filtered().findIndex((r) => r.i === i);
-      if (at >= 0) this.scroll.scroll_to_item(at);
-    }
+    this.handle.focus();
     cx.notify();
+  }
+
+  reveal(i) {
+    const at = this.model().childOf.get(i);
+    if (at !== undefined) this.scroll.scroll_to_item(at);
   }
 
   move(delta, cx) {
-    const rows = this.filtered();
+    const rows = this.model().rows;
     if (!rows.length) return;
-    const at = rows.findIndex((r) => r.i === this.selected);
+    const at = rows.indexOf(this.selected);
     const next = at < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + delta));
-    this.selected = rows[next].i;
-    this.scroll.scroll_to_item(next);
+    this.selected = rows[next];
+    this.reveal(this.selected);
     cx.notify();
   }
 
-  rowClick(key, cx) {
-    const i = Number(key);
-    const now = Date.now();
-    const twice = this.lastClick && this.lastClick.key === key && now - this.lastClick.at < 450;
-    this.lastClick = twice ? null : { key, at: now };
-    this.handle.focus();
-    if (twice && this.hosts[i]) this.connect(this.hosts[i], "tab", cx);
-    else this.select(i, cx, false);
+  toggleFold(g, cx) {
+    if (this.folded.has(g)) this.folded.delete(g);
+    else this.folded.add(g);
+    this.foldRev += 1;
+    keep("folded", JSON.stringify([...this.folded]));
+    cx.notify();
+  }
+
+  foldAll(fold, cx) {
+    this.folded = fold ? new Set(this.hosts.map(groupOf)) : new Set();
+    this.foldRev += 1;
+    keep("folded", JSON.stringify([...this.folded]));
+    cx.notify();
   }
 
   edit(index, cx, preset, focusKey) {
@@ -456,14 +581,14 @@ export default class SshHosts extends View {
     this.error = "";
     this.showPassword = false;
     this.inputs.password.set_masked(true);
-    const h = preset ?? (index === null ? { group: this.group && this.group !== RECENT ? this.group : "" } : this.hosts[index]);
+    const h = preset ?? (index === null ? { group: "" } : this.hosts[index]);
     for (const [key] of FIELDS) {
       this.values[key] = h[key] ?? "";
       this.inputs[key].set_value(h[key] ?? "");
     }
     this.auth = authOf(h);
     cx.notify();
-    cx.timer.after(80, () => this.inputs[focusKey ?? "label"].focus());
+    cx.timer.after(80, () => this.inputs[focusKey ?? (index === null ? "host" : "label")].focus());
   }
 
   duplicate(i, cx) {
@@ -475,7 +600,7 @@ export default class SshHosts extends View {
   // The domain is not saved. Open the form with its name and address filled in.
   addResolved(ip, cx) {
     const name = domainOf(this.query) ?? "";
-    this.edit(null, cx, { label: name, host: ip, port: "22", group: this.group && this.group !== RECENT ? this.group : "" }, "user");
+    this.edit(null, cx, { label: name, host: ip, port: "22", group: "" }, "user");
   }
 
   closePanel(cx) {
@@ -514,10 +639,12 @@ export default class SshHosts extends View {
     if (!entry.label) entry.label = entry.host || alias;
     if (this.editing === null) { this.hosts.push(entry); this.selected = this.hosts.length - 1; }
     else { this.hosts[this.editing] = entry; this.selected = this.editing; }
+    // A host saved into a folded group would vanish from sight: open that group.
+    if (this.folded.delete(groupOf(entry))) { this.foldRev += 1; keep("folded", JSON.stringify([...this.folded])); }
     this.panel = null;
+    this.changed();
     this.saveLater(cx);
-    const at = this.filtered().findIndex((r) => r.i === this.selected);
-    if (at >= 0) this.scroll.scroll_to_item(at);
+    this.reveal(this.selected);
     cx.notify();
     cx.timer.after(30, () => this.handle.focus());
   }
@@ -526,15 +653,17 @@ export default class SshHosts extends View {
     const entry = this.hosts[index];
     if (!entry) return;
     // Pick the neighbour in the visible order before the list shifts.
-    const rows = this.filtered();
-    const at = rows.findIndex((r) => r.i === index);
-    const next = rows[at + 1] ?? rows[at - 1] ?? null;
+    const m = this.model();
+    const label = m.view[index]?.label ?? "";
+    const rows = m.rows;
+    const at = rows.indexOf(index);
+    const next = at < 0 ? null : rows[at + 1] ?? rows[at - 1] ?? null;
     this.hosts.splice(index, 1);
-    this.selected = next ? (next.i > index ? next.i - 1 : next.i) : null;
-    if (this.group !== null && this.group !== RECENT && !this.groups().some(([g]) => g === this.group)) this.group = null;
+    this.selected = next === null ? null : next > index ? next - 1 : next;
     if (this.panel === "form") this.panel = null;
     const id = Date.now();
-    this.undo = { entry, index, id };
+    this.undo = { entry, index, id, label };
+    this.changed();
     cx.timer.after(8000, (cx) => { if (this.undo?.id === id) { this.undo = null; cx.notify(); } });
     this.saveLater(cx);
     cx.notify();
@@ -546,6 +675,7 @@ export default class SshHosts extends View {
     this.hosts.splice(Math.min(index, this.hosts.length), 0, entry);
     this.selected = this.hosts.indexOf(entry);
     this.undo = null;
+    this.changed();
     this.saveLater(cx);
     cx.notify();
   }
@@ -556,7 +686,7 @@ export default class SshHosts extends View {
       const have = new Set(this.hosts.map((h) => h.alias).filter(Boolean));
       const fresh = found.filter((f) => !have.has(f.alias));
       this.hosts.push(...fresh);
-      if (fresh.length) await this.persist();
+      if (fresh.length) { this.changed(); await this.persist(); }
       this.note = fresh.length ? `Imported ${fresh.length} host${fresh.length === 1 ? "" : "s"} from ~/.ssh/config.` : found.length ? "Every host in ~/.ssh/config is already here." : "No named hosts in ~/.ssh/config.";
       this.noteError = false;
       // With the Import / Export panel shut, the result goes out as a toast instead.
@@ -587,7 +717,7 @@ export default class SshHosts extends View {
         try { incoming = fromLiteTerm(text); } catch (e) { incoming = ownHosts(text); if (!incoming) throw e; }
         const { added, skipped } = mergeHosts(this.hosts, incoming);
         this.hosts.push(...added);
-        if (added.length) await this.persist();
+        if (added.length) { this.changed(); await this.persist(); }
         const s = (n) => (n === 1 ? "" : "s");
         this.note = added.length
           ? `Imported ${added.length} host${s(added.length)}${skipped ? `, skipped ${skipped} already saved` : ""}.`
@@ -664,102 +794,47 @@ export default class SshHosts extends View {
     if (k === "pageup") return stop(() => this.move(-8, cx));
     if (k === "escape") {
       if (this.undo) return stop(() => { this.undo = null; });
-      if (this.query) return stop(() => { this.search.set_value(""); this.query = ""; this.lookup = null; });
+      if (this.query) return stop(() => this.clearSearch());
       if (this.focusedField === "search") return stop(() => this.handle.focus());
       if (this.selected !== null) return stop(() => { this.selected = null; });
       return;
     }
     if (this.focusedField === "search") return; // Enter there is the input's submit
 
-    const row = this.current();
+    const i = this.current(this.model());
     if (cmd && k === "z" && this.undo) return stop(() => this.restore(cx));
-    if (cmd && k === "c" && row) return stop(() => this.copyCommand(row.i, cx));
+    if (cmd && k === "c" && i !== null) return stop(() => this.copyCommand(i, cx));
     if (cmd) return;
     if (k === "/") return stop(() => this.search.focus());
     if (k === "n") return stop(() => this.edit(null, cx));
-    if (!row) return;
-    if (k === "enter") return stop(() => this.connect(row.h, m.shift ? "split" : "tab", cx));
-    if (k === "e") return stop(() => this.edit(row.i, cx));
-    if (k === "d") return stop(() => this.duplicate(row.i, cx));
-    if (k === "c") return stop(() => this.copyCommand(row.i, cx));
-    if (k === "delete" || k === "backspace") return stop(() => this.remove(row.i, cx));
+    if (i === null) return;
+    if (k === "enter") return stop(() => this.connect(this.hosts[i], m.shift ? "split" : "tab", cx));
+    if (k === "e") return stop(() => this.edit(i, cx));
+    if (k === "d") return stop(() => this.duplicate(i, cx));
+    if (k === "c") return stop(() => this.copyCommand(i, cx));
+    if (k === "delete" || k === "backspace") return stop(() => this.remove(i, cx));
   }
 
-  // ---- privacy ----
-
-  // Display mode: normal, blur, or dummy. Shared across copies and kept between runs.
-  // Older installs stored `true` for blur.
-  viewMode() {
-    const v = shared("ssh-hosts.privacy");
-    if (v === true || v === "blur") return "blur";
-    if (v === "dummy") return "dummy";
-    return "normal";
-  }
-
-  cyclePrivacy() {
-    const next = PRIVACY_MODES[(PRIVACY_MODES.indexOf(this.viewMode()) + 1) % PRIVACY_MODES.length];
-    setShared("ssh-hosts.privacy", next === "normal" ? false : next);
-    const hidden = next !== "normal";
-    for (const key of MASKED_FIELDS) this.inputs[key].set_masked(hidden);
-  }
-
-  sessionName(h) {
-    const mode = this.viewMode();
-    if (mode === "blur") return "ssh session";
-    if (mode === "dummy") return dummyLabel(Math.max(0, this.hosts.indexOf(h)));
-    return h.label || target(h);
-  }
-
-  // What a host shows as, in the current mode. `hidden` (blur): draw bars instead of text.
-  shown(h, i) {
-    const mode = this.viewMode();
-    if (mode === "dummy") {
-      const port = h.port && h.port !== "22" ? h.port : "22";
-      return { hidden: false, label: dummyLabel(i), target: `${dummyUser(i)}@${dummyAddress(i)}`, host: dummyAddress(i), user: dummyUser(i), port, group: dummyGroupName(this.hosts, h.group), identity: h.identity ? "~/.ssh/id_ed25519" : "" };
-    }
-    return {
-      hidden: mode === "blur",
-      label: h.label || target(h),
-      target: target(h),
-      host: h.host || h.alias || "",
-      user: h.user || "",
-      port: h.port || "22",
-      group: h.group || "Ungrouped",
-      identity: h.identity || "",
-    };
-  }
-
-  groupLabel(g) {
-    const mode = this.viewMode();
-    return mode === "dummy" ? dummyGroupName(this.hosts, g) : g;
-  }
+  // ---- pieces ----
 
   // There is no native blur, so hidden text is replaced by a soft bar of a similar width.
   // The real text is never drawn, so a screenshot cannot recover it.
-  redact(t, text, size, max = 190) {
+  bar(t, text, size, max = 190) {
     const w = Math.min(max, Math.max(36, String(text ?? "").length * size * 0.58));
     return div().h(size + 4).flex().items_center().child(div().w(w).h(size * 0.7).rounded(size * 0.35).bg(t.muted + "38"));
   }
 
   text(t, hidden, value, size, color, extra) {
-    if (hidden) return this.redact(t, value, size);
-    let el = div().text_size(size).text_color(color).truncate().min_w(0).child(String(value ?? ""));
+    if (hidden) return this.bar(t, value, size);
+    const el = div().text_size(size).text_color(color).truncate().min_w(0).child(String(value ?? ""));
     return extra ? extra(el) : el;
   }
 
-  // ---- pieces ----
-
-  groupColor(t, name) {
-    const palette = [t.ansi4, t.ansi5, t.ansi6, t.ansi2, t.ansi3, t.ansi1, t.ansi12, t.ansi13, t.ansi14, t.ansi10].filter(Boolean);
-    return palette.length ? palette[hash(name || "Ungrouped") % palette.length] : t.accent;
-  }
-
-  avatar(t, h, i, size) {
-    const color = this.groupColor(t, h.group);
-    const s = this.shown(h, i);
-    return div().w(size).h(size).rounded(size * 0.26).flex().items_center().justify_center().flex_none()
-      .bg(color + "2b").text_color(color).text_size(size * 0.36).font_semibold()
-      .child(s.hidden ? svg(ICON("server")).size(size * 0.46) : initials(s.label));
+  avatar(t, v, size) {
+    const box = h_flex().size(size).flex_none().rounded(Math.round(size * 0.3)).justify_center().bg(v.tint).text_color(v.color);
+    return v.mark
+      ? box.text_size(Math.round(size * 0.4)).font_semibold().child(v.mark)
+      : box.child(svg(ICON("server")).size(Math.round(size * 0.5)));
   }
 
   kbd(t, text) {
@@ -772,298 +847,273 @@ export default class SshHosts extends View {
     const danger = kind === "danger";
     const fg = primary ? t.accent_foreground : danger ? t.blocked : t.foreground;
     return h_flex().id(id).h(32).px(12).gap(7).items_center().justify_center().min_w(0).rounded(8).cursor_pointer()
-      .border_1().border_color(primary ? t.accent : danger ? t.blocked + "55" : t.input).bg(primary ? t.accent : t.raised)
-      .text_color(fg).text_size(12.5).font_semibold()
-      .hover((s) => (primary ? s.opacity(0.9) : s.bg(danger ? t.blocked + "1f" : t.hover)))
-      .active((s) => s.opacity(0.8))
+      .border_1().border_color(primary ? t.accent : danger ? t.blocked + "55" : t.border).bg(primary ? t.accent : t.raised)
+      .text_color(fg).text_size(12.5).font_medium()
+      .hover((s) => (primary ? s.opacity(0.92) : s.bg(danger ? t.blocked + "1f" : t.hover).border_color(danger ? t.blocked + "88" : t.input)))
+      .active((s) => s.opacity(0.78))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((e, cx) => { cx.stop_propagation(); action(e, cx); })
       .when(Boolean(icon), (el) => el.child(svg(ICON(icon)).size(14).flex_none()))
       .child(div().min_w(0).truncate().child(text))
-      .when(Boolean(hint), (el) => el.child(div().text_size(10.5).font_normal().opacity(0.7).child(hint)));
+      .when(Boolean(hint), (el) => el.child(div().text_size(10.5).font_normal().opacity(0.6).child(hint)));
   }
 
-  iconButton(t, id, icon, action, label, active, danger) {
-    return div().id(id).w(32).h(32).rounded(8).flex().items_center().justify_center().flex_none().cursor_pointer()
-      .border_1().border_color(active ? t.accent : "#00000000")
-      .bg(active ? t.accent + "22" : "#00000000")
+  iconButton(t, id, icon, action, label, active, danger, size = 32) {
+    return div().id(id).size(size).rounded(8).flex().items_center().justify_center().flex_none().cursor_pointer()
+      .bg(active ? t.accent + "22" : CLEAR)
       .text_color(danger ? t.blocked : active ? t.accent : t.muted)
       .tooltip(label).accessibility_label(label)
-      .hover((s) => s.bg(danger ? t.blocked + "1f" : t.hover).text_color(danger ? t.blocked : t.foreground))
-      .active((s) => s.opacity(0.75))
+      .hover((s) => s.bg(danger ? t.blocked + "1f" : t.hover).text_color(danger ? t.blocked : active ? t.accent : t.foreground))
+      .active((s) => s.opacity(0.72))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); action(cx); cx.notify(); })
-      .child(svg(ICON(icon)).size(15));
+      .child(svg(ICON(icon)).size(Math.round(size * 0.47)));
   }
 
   input(t, key, state, extra) {
     const err = this.errors[key];
     const focus = this.focusedField === key;
-    let el = Input.new(state).h(34).px(10).rounded(8).border_1()
+    const el = Input.new(state).h(34).px(10).rounded(8).border_1()
       .border_color(err ? t.blocked : focus ? t.accent : t.input).bg(t.background).text_size(13).text_color(t.foreground);
     return extra ? extra(el) : el;
   }
 
-  // ---- sidebar ----
-
-  navItem(t, id, icon, label, count, active, action, dot) {
-    return h_flex().id(id).h(32).px(10).gap(9).items_center().flex_none().rounded(8).cursor_pointer()
-      .bg(active ? t.selected : "#00000000").text_color(active ? t.foreground : t.muted).text_size(13)
-      .when(active, (el) => el.font_medium())
-      .when(!active, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
-      .active((s) => s.opacity(0.86))
-      .on_click((_e, cx) => { action(cx); cx.notify(); })
-      .child(dot
-        ? div().w(16).flex().justify_center().flex_none().child(div().w(8).h(8).rounded(4).bg(dot))
-        : svg(ICON(icon)).size(15).flex_none())
-      .child(typeof label === "string" ? div().flex_1().min_w(0).truncate().child(label) : div().flex_1().min_w(0).child(label))
-      .child(div().text_size(11).text_color(t.dim).child(String(count)));
-  }
-
-  pickGroup(g, cx) {
-    this.group = g;
-    const first = this.filtered()[0];
-    if (!this.current()) this.selected = first ? first.i : null;
-    this.scroll.scroll_to_item(0);
-    if (this.panel === "form") this.panel = null;
-  }
-
-  sidebar(t) {
-    const mode = this.viewMode();
-    return v_flex().w(220).flex_none().h_full().bg(t.chrome).border_r(1).border_color(t.border)
-      .child(h_flex().h(56).px(16).gap(10).items_center().flex_none().border_b(1).border_color(t.border)
-        .child(div().w(28).h(28).rounded(8).flex().items_center().justify_center().bg(t.accent).text_color(t.accent_foreground).child(svg(ICON("server")).size(15)))
-        .child(v_flex()
-          .child(div().text_size(14).font_semibold().child("SSH Hosts"))
-          .child(div().text_size(11).text_color(t.dim).child(this.loaded ? `${this.hosts.length} saved` : "Loading…"))))
-      .child(v_flex().id("ssh-nav").flex_1().min_h(0).overflow_y_scroll().p(10).gap(2)
-        .child(this.navItem(t, "nav-all", "layers", "All hosts", this.hosts.length, this.group === null, (cx) => this.pickGroup(null, cx)))
-        .child(this.navItem(t, "nav-recent", "clock", "Recent", this.recentCount(), this.group === RECENT, (cx) => this.pickGroup(RECENT, cx)))
-        .child(div().px(10).pt(16).pb(6).text_size(10.5).font_semibold().text_color(t.dim).child("GROUPS"))
-        .children(this.groups().map(([g, n]) => this.navItem(t, `nav-g-${g}`, null,
-          mode === "blur" ? this.redact(t, g, 12, 120) : this.groupLabel(g), n, this.group === g, (cx) => this.pickGroup(g, cx), this.groupColor(t, g)))))
-      .child(v_flex().p(10).gap(6).flex_none().border_t(1).border_color(t.border)
-        .child(this.button(t, "ssh-transfer", "Import / Export", this.panel === "transfer" ? "primary" : "plain", (_e, cx) => this.openTransfer(cx), "swap").w_full())
-        .child(this.button(t, "ssh-import", "Import ~/.ssh/config", "plain", (_e, cx) => this.importConfig(cx), "file").w_full()));
-  }
-
   // ---- list ----
 
-  row(t, r, showGroup) {
-    const { h, i, via } = r;
-    const sel = this.selected === i;
-    const s = this.shown(h, i);
-    const auth = authOf(h);
-    return h_flex().h(ROW_H).px(12).gap(12).items_center().rounded(10).cursor_pointer()
-      .border_1().border_color(sel ? t.accent + "88" : "#00000000")
-      .bg(sel ? t.selected : "#00000000")
-      .when(!sel, (el) => el.hover((st) => st.bg(t.hover)))
-      .child(this.avatar(t, h, i, 34))
-      .child(v_flex().flex_1().min_w(0).gap(2)
-        .child(this.text(t, s.hidden, s.label, 13.5, t.foreground, (el) => el.font_semibold()))
-        .child(via
-          ? div().text_size(12).text_color(t.accent).truncate().child(s.hidden || this.viewMode() === "dummy" ? "On this server" : via)
-          : this.text(t, s.hidden, s.target, 12, sel ? t.muted : t.dim)))
-      .when(showGroup, (el) => el.child(
-        h_flex().h(22).px(8).gap(6).items_center().rounded(11).flex_none().max_w(150).bg(t.raised)
-          .child(div().w(6).h(6).rounded(3).flex_none().bg(this.groupColor(t, h.group)))
-          .child(s.hidden ? this.redact(t, s.group, 10, 70) : div().text_size(11).text_color(t.muted).truncate().child(s.group))))
-      .child(div().w(18).flex().justify_center().flex_none().text_color(t.dim)
-        .when(auth !== "default", (el) => el.child(svg(ICON(auth === "key" ? "key" : "lock")).size(13))))
-      .child(div().w(34).flex_none().text_size(11).text_color(t.dim).text_right().child(ago(h.lastUsed, true)));
-  }
-
-  emptyState(t, rows) {
-    const name = domainOf(this.query);
-    const lookup = name && this.lookup?.name === name ? this.lookup : null;
-    const looking = lookup && (lookup.status === "wait" || lookup.status === "loading");
-    const offers = lookup?.status === "done" && !rows.length ? lookup.ips : [];
-    if (offers.length) {
-      return v_flex().p(20).gap(12)
-        .child(div().text_size(14).font_medium().child(`${name} is not in your hosts`))
-        .child(div().text_size(12).text_color(t.dim).child("Add one of its addresses, then fill in a username and how to log in."))
-        .child(v_flex().gap(8).children(offers.map((ip, n) =>
-          h_flex().id(`offer-${n}`).h(52).px(12).gap(12).items_center().rounded(10).border_1().border_color(t.border).bg(t.surface)
-            .child(div().w(34).h(34).rounded(9).flex().items_center().justify_center().flex_none().bg(t.accent + "22").text_color(t.accent).child(svg(ICON("globe")).size(16)))
-            .child(v_flex().flex_1().min_w(0)
-              .child(div().text_size(13).font_semibold().truncate().child(ip))
-              .child(div().text_size(12).text_color(t.dim).child(name)))
-            .child(this.button(t, `offer-add-${n}`, "Add host", "primary", (_e, cx) => this.addResolved(ip, cx), "plus")))));
-    }
-    let title = "No host matches";
-    let body = "Try fewer words, another group, or a domain name to find hosts on the same server.";
-    let action = null;
-    if (!this.hosts.length) {
-      title = "No hosts yet";
-      body = "Add a server, or bring in the ones you already have.";
-      action = h_flex().gap(8).pt(8)
-        .child(this.button(t, "empty-new", "New host", "primary", (_e, cx) => this.edit(null, cx), "plus"))
-        .child(this.button(t, "empty-import", "Import ~/.ssh/config", "plain", (_e, cx) => this.importConfig(cx), "file"));
-    } else if (this.group === RECENT && !this.query.trim()) {
-      title = "Nothing connected yet";
-      body = "Hosts you connect to show up here, newest first.";
-    } else if (looking) { title = `Looking up ${name}…`; body = "Checking it against your saved hosts."; }
-    else if (lookup?.status === "error") { title = `Couldn't look up ${name}`; body = "Check the name, or search by the address you saved."; }
-    else if (lookup?.status === "done" && !lookup.ips.length) { title = `No address for ${name}`; body = "That name did not resolve."; }
-    else if (this.query.trim()) action = h_flex().pt(8).child(this.button(t, "empty-clear", "Clear search", "plain", (_e, cx) => { this.search.set_value(""); this.query = ""; this.lookup = null; cx.notify(); }, "x"));
-    return v_flex().pt(72).px(24).items_center().gap(6)
-      .child(div().w(52).h(52).mb(6).rounded(14).flex().items_center().justify_center().bg(t.raised).text_color(t.dim).child(svg(ICON(looking ? "globe" : "server")).size(24)))
-      .child(div().text_size(14).font_semibold().child(title))
-      .child(div().max_w(340).text_size(12.5).line_height("18px").text_color(t.dim).text_center().child(body))
-      .when(Boolean(action), (el) => el.child(action));
-  }
-
-  heading(t, rows) {
-    const mode = this.viewMode();
-    let title;
-    if (this.group === null) title = div().text_size(16).font_semibold().child("All hosts");
-    else if (this.group === RECENT) title = div().text_size(16).font_semibold().child("Recent");
-    else if (mode === "blur") title = this.redact(t, this.group, 16);
-    else title = h_flex().gap(8).items_center()
-      .child(div().w(9).h(9).rounded(5).bg(this.groupColor(t, this.group)))
-      .child(div().text_size(16).font_semibold().child(this.groupLabel(this.group)));
-    const name = domainOf(this.query);
-    const looking = name && this.lookup?.name === name && (this.lookup.status === "wait" || this.lookup.status === "loading");
-    const sortable = this.group !== RECENT;
-    return h_flex().px(20).pt(14).pb(8).gap(10).items_center().flex_none()
-      .child(title)
-      .child(div().text_size(12).text_color(t.dim).child(`${rows.length}${this.query.trim() ? ` of ${this.group === RECENT ? this.recentCount() : this.group === null ? this.hosts.length : (this.groups().find(([g]) => g === this.group)?.[1] ?? 0)}` : ""}`))
-      .when(Boolean(looking) && rows.length > 0, (el) => el.child(div().text_size(12).text_color(t.muted).child(`Looking up ${name}…`)))
-      .child(div().flex_1())
-      .when(sortable, (el) => el.child(
-        h_flex().h(26).p(2).gap(2).rounded(7).bg(t.raised).flex_none()
-          .children([["name", "A–Z"], ["recent", "Recent"]].map(([k, label]) =>
-            div().id(`sort-${k}`).h(22).px(9).rounded(5).flex().items_center().cursor_pointer().text_size(11.5)
-              .bg(this.sort === k ? t.background : "#00000000").text_color(this.sort === k ? t.foreground : t.dim)
-              .when(this.sort === k, (e) => e.font_medium())
-              .on_click((_e, cx) => { this.sort = k; keep("sort", k); this.scroll.scroll_to_item(0); cx.notify(); })
-              .child(label)))));
-  }
-
-  main(t, narrow) {
-    const rows = this.filtered();
-    const showGroup = this.group === null || this.group === RECENT || rows.some((r) => r.via);
-    const searchFocused = this.focusedField === "search";
-    const toolbar = h_flex().h(56).px(16).gap(10).items_center().flex_none().border_b(1).border_color(t.border)
-      .child(h_flex().flex_1().max_w(620).h(36).pl(11).pr(6).gap(8).items_center().rounded(9).border_1()
-        .border_color(searchFocused ? t.accent : t.input).bg(t.background)
-        .child(svg(ICON("search")).size(15).flex_none().text_color(searchFocused ? t.accent : t.dim))
-        .child(div().flex_1().min_w(0).child(Input.new(this.search).h(32).text_size(13).text_color(t.foreground)))
-        .when(Boolean(this.query), (el) => el.child(this.iconButton(t, "search-clear", "x", () => { this.search.set_value(""); this.query = ""; this.lookup = null; this.search.focus(); }, "Clear search").w(24).h(24)))
-        .when(!this.query && !searchFocused, (el) => el.child(this.kbd(t, "/"))))
-      .child(this.privacyButton(t))
-      .when(narrow, (el) => el.child(this.iconButton(t, "ssh-transfer-small", "swap", (cx) => this.openTransfer(cx), "Import / Export", this.panel === "transfer")))
-      .child(this.button(t, "ssh-new", "New host", "primary", (_e, cx) => this.edit(null, cx), "plus"));
-
-    let body;
-    if (!this.loaded) body = div().p(20).text_size(12.5).text_color(t.dim).child("Loading…");
-    else if (!rows.length) body = v_flex().id("ssh-empty").flex_1().min_h(0).overflow_y_scroll().child(this.emptyState(t, rows));
-    else body = div().flex_1().min_h(0).relative().px(8)
-      .child(v_virtual_list("ssh-rows", rows.length, ROW_H + 2, (n) => String(rows[n].i),
-        (range) => rows.slice(range.start, range.end).map((r) => div().pb(2).child(this.row(t, r, showGroup))))
-        .track_scroll(this.scroll)
-        .on_item_click((key, cx) => this.rowClick(key, cx))
-        .size_full())
-      .child(Scrollbar.vertical("ssh-rows").absolute().inset_0());
-
-    return v_flex().flex_1().min_w(0).h_full().relative()
-      .child(toolbar)
-      .when(this.loaded && this.hosts.length > 0, (el) => el.child(this.heading(t, rows)))
-      .child(body)
-      .when(Boolean(this.error) && this.panel !== "form", (el) => el.child(div().px(20).py(8).text_size(12).text_color(t.blocked).child(this.error)))
-      .when(Boolean(this.undo), (el) => el.child(this.undoBar(t)));
-  }
-
-  undoBar(t) {
-    const s = this.shown(this.undo.entry, this.undo.index);
-    return div().absolute().bottom(16).left(0).right(0).flex().justify_center()
-      .child(h_flex().h(40).pl(14).pr(6).gap(12).items_center().rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_lg()
-        .child(svg(ICON("trash")).size(14).text_color(t.muted))
-        .child(h_flex().gap(5).items_center().text_size(12.5)
-          .child("Deleted")
-          .child(s.hidden ? this.redact(t, s.label, 12, 90) : div().font_semibold().max_w(200).truncate().child(s.label)))
-        .child(this.button(t, "ssh-undo", "Undo", "plain", (_e, cx) => this.restore(cx), "undo", "Ctrl+Z").h(28)));
-  }
-
-  privacyButton(t) {
-    const mode = this.viewMode();
+  toolbar(t, mode) {
+    const focus = this.focusedField === "search";
     const icon = mode === "blur" ? "eye-off" : mode === "dummy" ? "ghost" : "eye";
     const tip = mode === "normal" ? "Showing real hosts. Click to blur them."
       : mode === "blur" ? "Hosts are blurred. Click for dummy names."
       : "Showing dummy names. Click for real hosts.";
-    return this.iconButton(t, "ssh-privacy", icon, () => this.cyclePrivacy(), tip, mode !== "normal");
+    return h_flex().h(56).px(16).gap(8).items_center().flex_none()
+      .child(h_flex().flex_1().min_w(0).h(36).pl(12).pr(6).gap(9).rounded(10).border_1()
+        .border_color(focus ? t.accent : t.border).bg(focus ? t.background : t.surface)
+        .child(svg(ICON("search")).size(15).flex_none().text_color(focus ? t.accent : t.dim))
+        .child(div().flex_1().min_w(0).child(Input.new(this.search).h(32).text_size(13).text_color(t.foreground)))
+        .when(Boolean(this.query), (el) => el.child(this.iconButton(t, "search-clear", "x", () => { this.clearSearch(); this.search.focus(); }, "Clear search (Esc)", false, false, 24)))
+        .when(!this.query && !focus, (el) => el.child(this.kbd(t, "/"))))
+      .child(div().w(4))
+      .child(this.iconButton(t, "ssh-privacy", icon, () => this.cyclePrivacy(), tip, mode !== "normal"))
+      .child(this.iconButton(t, "ssh-transfer", "swap", (cx) => this.openTransfer(cx), "Import / Export", this.panel === "transfer"))
+      .child(this.button(t, "ssh-new", "New host", "primary", (_e, cx) => this.edit(null, cx), "plus"));
+  }
+
+  listHead(t, m) {
+    const total = this.hosts.length;
+    const looking = m.name && this.lookup?.name === m.name && (this.lookup.status === "wait" || this.lookup.status === "loading");
+    const allFolded = m.sections.length > 0 && m.sections.every((s) => s.folded);
+    return h_flex().h(34).px(20).gap(8).items_center().flex_none()
+      .child(div().text_size(12).font_semibold().text_color(t.muted).child(m.searching ? "Results" : "Hosts"))
+      .child(div().text_size(12).text_color(t.dim).child(m.searching ? `${m.match.size} of ${total}` : String(total)))
+      .when(Boolean(looking), (el) => el.child(div().text_size(12).text_color(t.muted).child(`· looking up ${m.name}…`)))
+      .child(div().flex_1())
+      .when(!m.searching && m.sections.length > 1, (el) => el.child(
+        h_flex().id("fold-all").h(24).px(8).gap(5).items_center().rounded(6).cursor_pointer().text_size(11.5).text_color(t.dim)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).active((s) => s.opacity(0.75))
+          .on_click((_e, cx) => this.foldAll(!allFolded, cx))
+          .child(svg(ICON(allFolded ? "unfold" : "fold")).size(12))
+          .child(allFolded ? "Open all groups" : "Fold all groups")));
+  }
+
+  recentStrip(t, m) {
+    return v_flex().flex_none().pt(4).pb(6).gap(8)
+      .child(h_flex().h(22).px(10).gap(7).items_center()
+        .child(svg(ICON("clock")).size(12).text_color(t.dim))
+        .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("Recent"))
+        .child(div().text_size(11.5).text_color(t.dim).child("click to connect")))
+      .child(h_flex().px(4).gap(8).children(m.recent.map((i) => {
+        const v = m.view[i];
+        return h_flex().id(`recent-${i}`).flex_1().min_w(0).max_w(300).h(54).pl(10).pr(12).gap(10).items_center().rounded(10)
+          .border_1().border_color(t.border).bg(t.surface).cursor_pointer()
+          .hover((s) => s.bg(t.hover).border_color(t.input)).active((s) => s.opacity(0.8))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((e, cx) => this.connect(this.hosts[i], e?.modifiers?.shift ? "split" : "tab", cx))
+          .child(this.avatar(t, v, 30))
+          .child(v_flex().flex_1().min_w(0).gap(2)
+            .child(this.text(t, v.hidden, v.label, 12.5, t.foreground, (el) => el.font_semibold()))
+            .child(div().text_size(11).text_color(t.dim).truncate().child(v.agoLong)))
+          .child(svg(ICON("play")).size(12).flex_none().text_color(t.dim));
+      })));
+  }
+
+  sectionHead(t, m, s, first) {
+    const n = s.hosts.length;
+    return h_flex().id(`group-${s.key}`).h(30).mt(first ? 0 : 8).px(10).gap(8).items_center().flex_none().rounded(7)
+      .when(!m.searching, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).active((st) => st.opacity(0.8))
+        .on_click((_e, cx) => this.toggleFold(s.key, cx))
+        .child(svg(ICON(s.folded ? "chevron-right" : "chevron-down")).size(12).flex_none().text_color(t.dim)))
+      .child(div().size(7).flex_none().rounded(4).bg(s.color))
+      .child(m.mode === "blur" ? this.bar(t, s.name, 11.5, 110) : div().text_size(12).font_semibold().text_color(s.folded ? t.muted : t.foreground).truncate().child(s.name))
+      .child(div().text_size(11.5).text_color(t.dim).child(String(n)));
+  }
+
+  // Built once per render for every visible host, so it is kept to as few calls as it can be:
+  // the row sets the text size and colour its parts inherit.
+  row(t, m, i, labelW, hover) {
+    const v = m.view[i];
+    const sel = this.selected === i;
+    const via = m.via.get(i);
+    let el = h_flex().id(`host-${i}`).h(40).pl(10).pr(sel ? 6 : 12).gap(12).flex_none().rounded(8).cursor_pointer()
+      .text_size(12).text_color(sel ? t.muted : t.dim)
+      .on_mouse_down("left", (e, cx) => this.press(i, e, cx));
+    el = (sel ? el.bg(t.selected) : el.hover(hover)).child(this.avatar(t, v, 26));
+    if (v.hidden) {
+      el = el.child(div().w(labelW).flex_none().child(this.bar(t, v.label, 13, labelW)))
+        .child(via ? div().flex_1().text_color(t.accent).child("On this server") : div().flex_1().min_w(0).child(this.bar(t, v.target, 11.5)));
+    } else {
+      el = el.child(div().w(labelW).flex_none().truncate().text_size(13).font_medium().text_color(t.foreground).child(v.label))
+        .child(via
+          ? div().flex_1().min_w(0).truncate().text_color(t.accent).child(m.mode === "normal" ? via : "On this server")
+          : div().flex_1().min_w(0).truncate().font_family(this.mono).child(v.target));
+    }
+    if (sel) {
+      return el
+        .child(this.button(t, `row-connect-${i}`, "Connect", "primary", (e, cx) => this.connect(this.hosts[i], e?.modifiers?.shift ? "split" : "tab", cx), "play", "↵").h(28).px(10))
+        .child(this.iconButton(t, `row-split-${i}`, "split", (cx) => this.connect(this.hosts[i], "split", cx), "Open in a split (Shift+Enter)", false, false, 28));
+    }
+    return el
+      .child(v.auth === "default" ? div().w(16).flex_none() : svg(ICON(v.auth === "key" ? "key" : "lock")).size(13).mx(1.5).flex_none())
+      .child(div().w(34).flex_none().text_size(11).text_right().child(v.ago));
+  }
+
+  emptyState(t, m) {
+    const name = m.name;
+    const lookup = name && this.lookup?.name === name ? this.lookup : null;
+    const looking = lookup && (lookup.status === "wait" || lookup.status === "loading");
+    const offers = lookup?.status === "done" && !m.match.size ? lookup.ips : [];
+    if (offers.length) {
+      return v_flex().px(20).pt(12).gap(12).max_w(560)
+        .child(div().text_size(14).font_semibold().child(`${name} is not in your hosts`))
+        .child(div().text_size(12.5).text_color(t.dim).child("Add one of its addresses, then fill in a username and how to log in."))
+        .child(v_flex().gap(8).children(offers.map((ip, n) =>
+          h_flex().id(`offer-${n}`).h(52).px(12).gap(12).items_center().rounded(10).border_1().border_color(t.border).bg(t.surface)
+            .child(div().size(32).rounded(9).flex().items_center().justify_center().flex_none().bg(t.accent + "22").text_color(t.accent).child(svg(ICON("globe")).size(16)))
+            .child(v_flex().flex_1().min_w(0)
+              .child(div().text_size(13).font_semibold().font_family(this.mono).truncate().child(ip))
+              .child(div().text_size(12).text_color(t.dim).child(name)))
+            .child(this.button(t, `offer-add-${n}`, "Add host", "primary", (_e, cx) => this.addResolved(ip, cx), "plus")))));
+    }
+    let title = "No host matches";
+    let body = "Try fewer words, or type a domain name to find hosts on the same server.";
+    let action = null;
+    if (!this.hosts.length) {
+      title = "No hosts yet";
+      body = "Add a server, or bring in the ones you already have.";
+      action = h_flex().gap(8).pt(10)
+        .child(this.button(t, "empty-new", "New host", "primary", (_e, cx) => this.edit(null, cx), "plus"))
+        .child(this.button(t, "empty-import", "Import ~/.ssh/config", "plain", (_e, cx) => this.importConfig(cx), "file"))
+        .child(this.button(t, "empty-transfer", "Import a file", "plain", (_e, cx) => this.openTransfer(cx), "download"));
+    } else if (looking) { title = `Looking up ${name}…`; body = "Checking it against your saved hosts."; }
+    else if (lookup?.status === "error") { title = `Couldn't look up ${name}`; body = "Check the name, or search by the address you saved."; }
+    else if (lookup?.status === "done" && !lookup.ips.length) { title = `No address for ${name}`; body = "That name did not resolve."; }
+    else if (this.query.trim()) action = h_flex().pt(10).child(this.button(t, "empty-clear", "Clear search", "plain", (_e, cx) => { this.clearSearch(); cx.notify(); }, "x"));
+    return v_flex().pt(64).px(24).items_center().gap(6)
+      .child(div().size(52).mb(6).rounded(14).flex().items_center().justify_center().bg(t.raised).text_color(t.dim).child(svg(ICON(looking ? "globe" : "server")).size(24)))
+      .child(div().text_size(14).font_semibold().child(title))
+      .child(div().max_w(360).text_size(12.5).line_height("18px").text_color(t.dim).text_center().child(body))
+      .when(Boolean(action), (el) => el.child(action));
+  }
+
+  main(t, m, listW) {
+    const labelW = listW < 640 ? 150 : Math.min(300, Math.max(190, Math.floor(listW * 0.32)));
+    const hover = (s) => s.bg(t.hover);
+    let body;
+    if (!this.loaded) body = div().p(20).text_size(12.5).text_color(t.dim).child("Loading…");
+    else if (!m.match.size) body = v_flex().id("ssh-empty").flex_1().min_h(0).overflow_y_scroll().child(this.emptyState(t, m));
+    else {
+      const children = m.order.map((o) => {
+        if (o.kind === "row") return this.row(t, m, o.i, labelW, hover);
+        if (o.kind === "head") return this.sectionHead(t, m, o.s, o.first);
+        if (o.kind === "recent") return this.recentStrip(t, m);
+        return div().h(40).px(12).flex().items_center().flex_none().text_size(12).text_color(t.dim)
+          .child(`${o.n} more. Search to find them.`);
+      });
+      body = v_flex().id("ssh-list").flex_1().min_h(0).px(10).pb(72).gap(2).overflow_y_scrollbar().track_scroll(this.scroll).children(children);
+    }
+    return v_flex().flex_1().min_w(0).h_full().relative()
+      .child(this.toolbar(t, m.mode))
+      .when(this.loaded && this.hosts.length > 0, (el) => el.child(this.listHead(t, m)))
+      .child(body)
+      .when(Boolean(this.error) && this.panel !== "form", (el) => el.child(div().px(20).py(8).text_size(12).text_color(t.blocked).child(this.error)))
+      .when(Boolean(this.undo), (el) => el.child(this.undoBar(t, m)));
+  }
+
+  undoBar(t, m) {
+    return div().absolute().bottom(16).left(0).right(0).flex().justify_center()
+      .child(h_flex().h(42).pl(14).pr(6).gap(12).items_center().rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_lg()
+        .child(svg(ICON("trash")).size(14).text_color(t.muted))
+        .child(h_flex().gap(5).items_center().text_size(12.5)
+          .child("Deleted")
+          .child(m.mode === "blur" ? this.bar(t, this.undo.label, 12, 90) : div().font_semibold().max_w(220).truncate().child(this.undo.label)))
+        .child(this.button(t, "ssh-undo", "Undo", "plain", (_e, cx) => this.restore(cx), "undo", "Ctrl+Z").h(30)));
   }
 
   // ---- right panel ----
 
-  infoRow(t, icon, label, value, hidden, mono) {
-    return h_flex().min_h(34).gap(10).items_center().border_b(1).border_color(t.border)
-      .child(svg(ICON(icon)).size(14).flex_none().text_color(t.dim))
-      .child(div().w(78).flex_none().text_size(12).text_color(t.dim).child(label))
+  infoRow(t, label, value, hidden, mono) {
+    return h_flex().min_h(32).gap(10).items_center()
+      .child(div().w(84).flex_none().text_size(12).text_color(t.dim).child(label))
       .child(div().flex_1().min_w(0).flex().justify_end()
-        .child(hidden ? this.redact(t, value, 12, 120) : div().text_size(12.5).text_color(t.foreground).truncate().when(Boolean(mono), (e) => e.font_family("JetBrains Mono")).child(value || "—")));
+        .child(hidden ? this.bar(t, value, 12, 140)
+          : div().text_size(12.5).text_color(t.foreground).truncate().when(Boolean(mono), (e) => e.font_family(this.mono)).child(value || "—")));
   }
 
-  details(t) {
-    const row = this.current();
-    if (!row) return this.shortcuts(t);
-    const { h, i } = row;
-    const s = this.shown(h, i);
-    const auth = authOf(h);
-    const authText = h.alias && !h.host ? "From ~/.ssh/config" : auth === "key" ? "Key file" : auth === "password" ? "Saved password" : "Default";
-    const command = shellLine(sshArgv(h));
+  details(t, m) {
+    const i = this.current(m);
+    if (i === null) return this.idle(t);
+    const h = this.hosts[i];
+    const v = m.view[i];
+    const authText = h.alias && !h.host ? "From ~/.ssh/config" : v.auth === "key" ? "Key file" : v.auth === "password" ? "Saved password" : "Default";
+    const command = m.mode === "dummy" ? `ssh ${v.target}` : shellLine(sshArgv(h));
     const copied = this.copied === i;
     return v_flex().size_full()
-      .child(v_flex().id("ssh-detail").flex_1().min_h(0).overflow_y_scroll().p(18).gap(16)
+      .child(v_flex().id("ssh-detail").flex_1().min_h(0).overflow_y_scroll().p(18).gap(18)
         .child(h_flex().gap(12).items_center()
-          .child(this.avatar(t, h, i, 48))
+          .child(this.avatar(t, v, 44))
           .child(v_flex().flex_1().min_w(0).gap(3)
-            .child(this.text(t, s.hidden, s.label, 16, t.foreground, (e) => e.font_semibold()))
-            .child(this.text(t, s.hidden, s.target, 12.5, t.muted))))
+            .child(this.text(t, v.hidden, v.label, 16, t.foreground, (e) => e.font_semibold()))
+            .child(h_flex().gap(6).items_center().min_w(0)
+              .child(div().size(6).flex_none().rounded(3).bg(v.color))
+              .child(this.text(t, v.hidden, v.group, 12, t.muted)))))
         .child(v_flex().gap(8)
-          .child(this.button(t, "ssh-connect", "Connect", "primary", (_e, cx) => this.connect(h, "tab", cx), "play", "Enter").w_full().h(36))
-          .child(this.button(t, "ssh-split", "Open in split", "plain", (_e, cx) => this.connect(h, "split", cx), "split", "Shift+Enter").w_full()))
-        .child(v_flex()
-          .child(this.infoRow(t, "globe", "Address", s.host, s.hidden))
-          .child(this.infoRow(t, "user", "Username", s.user, s.hidden))
-          .child(this.infoRow(t, "terminal", "Port", s.port, false))
-          .child(this.infoRow(t, auth === "key" ? "key" : "lock", "Login", auth === "key" ? s.identity : authText, auth === "key" && s.hidden))
-          .child(this.infoRow(t, "folder", "Group", s.group, s.hidden))
-          .child(this.infoRow(t, "clock", "Last used", ago(h.lastUsed, false), false))
-          .when(Boolean(h.os) && h.os !== "unknown", (el) => el.child(this.infoRow(t, "server", "System", h.os, false))))
+          .child(this.button(t, "ssh-connect", "Connect", "primary", (_e, cx) => this.connect(h, "tab", cx), "play", "Enter").w_full().h(38))
+          .child(this.button(t, "ssh-split", "Open in a split", "plain", (_e, cx) => this.connect(h, "split", cx), "split", "Shift+Enter").w_full()))
+        .child(v_flex().px(12).py(4).rounded(10).bg(t.background).border_1().border_color(t.border)
+          .child(this.infoRow(t, "Address", v.host, v.hidden, true))
+          .child(this.infoRow(t, "Username", v.user, v.hidden, true))
+          .child(this.infoRow(t, "Port", v.port, false, true))
+          .child(this.infoRow(t, "Login", v.auth === "key" ? v.identity : authText, v.auth === "key" && v.hidden, v.auth === "key"))
+          .child(this.infoRow(t, "Last used", v.agoLong, false))
+          .when(Boolean(h.os) && h.os !== "unknown", (el) => el.child(this.infoRow(t, "System", h.os, false))))
         .child(v_flex().gap(6)
-          .child(div().text_size(10.5).font_semibold().text_color(t.dim).child("COMMAND"))
+          .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Command"))
           .child(h_flex().id("ssh-command").min_h(36).pl(10).pr(4).gap(8).items_center().rounded(8).bg(t.background).border_1().border_color(t.border)
-            .child(div().flex_1().min_w(0).child(s.hidden || this.viewMode() === "dummy"
-              ? (s.hidden ? this.redact(t, command, 11.5, 160) : div().text_size(11.5).font_family("JetBrains Mono").text_color(t.muted).truncate().child(`ssh ${s.target}`))
-              : div().text_size(11.5).font_family("JetBrains Mono").text_color(t.muted).truncate().child(command)))
-            .child(this.iconButton(t, "ssh-copy", copied ? "check" : "copy", (cx) => this.copyCommand(i, cx), copied ? "Copied" : "Copy command (C)", copied)))))
+            .child(div().flex_1().min_w(0).child(v.hidden
+              ? this.bar(t, command, 11.5, 160)
+              : div().text_size(11.5).font_family(this.mono).text_color(t.muted).truncate().child(command)))
+            .child(this.iconButton(t, "ssh-copy", copied ? "check" : "copy", (cx) => this.copyCommand(i, cx), copied ? "Copied" : "Copy command (C)", copied, false, 28)))))
       .child(h_flex().p(12).gap(6).items_center().flex_none().border_t(1).border_color(t.border)
         .child(this.button(t, "ssh-edit", "Edit", "plain", (_e, cx) => this.edit(i, cx), "pencil", "E").flex_1())
         .child(this.iconButton(t, "ssh-dup", "duplicate", (cx) => this.duplicate(i, cx), "Duplicate (D)"))
         .child(this.iconButton(t, "ssh-del", "trash", (cx) => this.remove(i, cx), "Delete (Del) — you can undo", false, true)));
   }
 
-  shortcuts(t) {
-    const line = (keys, what) => h_flex().h(28).gap(10).items_center()
-      .child(h_flex().w(92).gap(4).flex_none().children(keys.map((k) => this.kbd(t, k))))
+  idle(t) {
+    const line = (keys, what) => h_flex().h(26).gap(10).items_center()
+      .child(h_flex().w(96).gap(4).flex_none().children(keys.map((k) => this.kbd(t, k))))
       .child(div().text_size(12).text_color(t.muted).child(what));
-    return v_flex().size_full().p(18).gap(14)
-      .child(v_flex().pt(24).items_center().gap(6)
-        .child(div().w(48).h(48).rounded(13).flex().items_center().justify_center().bg(t.raised).text_color(t.dim).child(svg(ICON("terminal")).size(22)))
-        .child(div().text_size(13.5).font_semibold().child("Pick a host"))
-        .child(div().text_size(12).text_color(t.dim).text_center().child("Click once to see it, twice to connect.")))
-      .child(v_flex().pt(10)
+    return v_flex().size_full().p(18).gap(18)
+      .child(v_flex().pt(36).items_center().gap(6)
+        .child(div().size(44).rounded(12).flex().items_center().justify_center().bg(t.raised).text_color(t.dim).child(svg(ICON("terminal")).size(20)))
+        .child(div().text_size(13.5).font_semibold().child("No host selected"))
+        .child(div().max_w(240).text_size(12).line_height("17px").text_color(t.dim).text_center().child("Press a host to see it. Press twice, or Enter, to connect.")))
+      .child(v_flex().px(8)
         .child(line(["↑", "↓"], "Move"))
-        .child(line(["Enter"], "Connect in a new tab"))
+        .child(line(["Enter"], "Connect"))
         .child(line(["Shift", "Enter"], "Connect in a split"))
         .child(line(["/"], "Search"))
-        .child(line(["N"], "New host"))
-        .child(line(["E"], "Edit"))
-        .child(line(["D"], "Duplicate"))
-        .child(line(["C"], "Copy ssh command"))
-        .child(line(["Del"], "Delete (undo with Ctrl+Z)"))
-        .child(line(["Esc"], "Clear search / close")));
+        .child(line(["N"], "New host")));
   }
 
   label(t, text, err) {
@@ -1073,21 +1123,20 @@ export default class SshHosts extends View {
   }
 
   section(t, title) {
-    return div().pt(18).pb(2).text_size(10.5).font_semibold().text_color(t.dim).child(title);
+    return div().pt(20).pb(2).text_size(11).font_semibold().text_color(t.dim).child(title);
   }
 
-  formPanel(t) {
+  formPanel(t, mode) {
     const old = this.editing !== null ? this.hosts[this.editing] : null;
     const aliasOnly = Boolean(old?.alias && !old?.host);
-    const mode = this.viewMode();
-    const groupChips = mode === "normal" ? this.groups().map(([g]) => g).filter((g) => g !== "Ungrouped" && g !== (this.values.group ?? "").trim()).slice(0, 10) : [];
+    const groupChips = mode === "normal" ? [...new Set(this.hosts.map(groupOf))].filter((g) => g !== "Ungrouped" && g !== (this.values.group ?? "").trim()).sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : 1)).slice(0, 12) : [];
     const authHelp = AUTHS.find(([k]) => k === this.auth)?.[2] ?? "";
     return v_flex().size_full()
       .child(h_flex().h(56).px(18).items_center().flex_none().border_b(1).border_color(t.border)
         .child(div().flex_1().text_size(15).font_semibold().child(this.editing === null ? "New host" : "Edit host"))
         .child(this.iconButton(t, "form-close", "x", (cx) => this.closePanel(cx), "Close (Esc)")))
       .child(v_flex().id("form-scroll").flex_1().min_h(0).overflow_y_scroll().px(18).pb(18)
-        .child(this.section(t, "CONNECTION"))
+        .child(this.section(t, "Connection"))
         .child(h_flex().gap(10).items_start()
           .child(v_flex().flex_1().min_w(0)
             .child(this.label(t, "Address", this.errors.host))
@@ -1099,10 +1148,10 @@ export default class SshHosts extends View {
         .when(aliasOnly, (el) => el.child(div().pt(5).text_size(11.5).text_color(t.dim).child(`Connects with "ssh ${mode === "normal" ? old.alias : "…"}" from ~/.ssh/config. Leave the address empty to keep it that way.`)))
         .child(this.label(t, "Username"))
         .child(this.input(t, "user", this.inputs.user))
-        .child(this.section(t, "LOGIN"))
+        .child(this.section(t, "Login"))
         .child(h_flex().mt(8).p(3).gap(3).rounded(9).bg(t.raised)
           .children(AUTHS.map(([k, name]) => div().id(`auth-${k}`).flex_1().h(28).rounded(7).flex().items_center().justify_center().cursor_pointer()
-            .text_size(12).bg(this.auth === k ? t.background : "#00000000").text_color(this.auth === k ? t.foreground : t.muted)
+            .text_size(12).bg(this.auth === k ? t.background : CLEAR).text_color(this.auth === k ? t.foreground : t.muted)
             .when(this.auth === k, (e) => e.font_semibold().border_1().border_color(t.border))
             .when(this.auth !== k, (e) => e.hover((s) => s.text_color(t.foreground)))
             .on_click((_e, cx) => {
@@ -1124,7 +1173,7 @@ export default class SshHosts extends View {
           .child(this.label(t, "Key file", this.errors.identity))
           .child(this.input(t, "identity", this.inputs.identity)))
         .child(div().pt(8).text_size(11.5).line_height("16px").text_color(t.dim).child(authHelp))
-        .child(this.section(t, "ORGANIZE"))
+        .child(this.section(t, "Organize"))
         .child(this.label(t, "Label"))
         .child(this.input(t, "label", this.inputs.label))
         .child(this.label(t, "Group"))
@@ -1134,11 +1183,11 @@ export default class SshHosts extends View {
             .border_1().border_color(t.border).bg(t.surface).text_size(11.5).text_color(t.muted)
             .hover((s) => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { this.values.group = g; this.inputs.group.set_value(g); cx.notify(); })
-            .child(div().w(6).h(6).rounded(3).bg(this.groupColor(t, g)))
+            .child(div().size(6).rounded(3).bg(this.groupColor(t, g)))
             .child(g))))))
       .when(Boolean(this.error), (el) => el.child(div().px(18).pb(6).text_size(12).text_color(t.blocked).child(this.error)))
       .child(h_flex().p(12).gap(8).items_center().flex_none().border_t(1).border_color(t.border)
-        .child(div().flex_1().text_size(11).text_color(t.dim).child("Ctrl+Enter to save"))
+        .child(div().flex_1().text_size(11).text_color(t.dim).child("Ctrl+Enter saves"))
         .child(this.button(t, "ssh-cancel", "Cancel", "plain", (_e, cx) => this.closePanel(cx)))
         .child(this.button(t, "ssh-save", this.editing === null ? "Add host" : "Save", "primary", (_e, cx) => this.save(cx), "check")));
   }
@@ -1175,12 +1224,19 @@ export default class SshHosts extends View {
 
   render() {
     const t = theme();
-    const width = this.size?.width ?? 1200;
-    const showSidebar = width >= 860;
-    const narrow = !showSidebar;
-    const panelOpen = this.panel !== null;
-    const showRight = panelOpen || width >= 640;
-    const right = this.panel === "form" ? this.formPanel(t) : this.panel === "transfer" ? this.transferPanel(t) : this.details(t);
+    const mode = this.viewMode();
+    const m = this.model(t, mode);
+    if (this.selected !== null && !this.hosts[this.selected]) this.selected = null;
+    const look = settings();
+    // Addresses and commands use the terminal's own font.
+    this.mono = look?.font || "JetBrains Mono";
+    const zoom = look?.zoom || 1;
+    const width = (this.size?.width ?? 1200) / zoom;
+    const wide = width >= 760;
+    const sheet = this.panel;
+    const rightW = sheet === "form" ? 372 : 340;
+    const right = sheet === "form" ? this.formPanel(t, mode) : sheet === "transfer" ? this.transferPanel(t) : wide ? this.details(t, m) : null;
+    const showList = !sheet || wide;
     return h_flex().id("ssh-hosts").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .on_size_change((size, cx) => { this.size = size; cx.notify(); })
       .on_drop((e, cx) => {
@@ -1191,8 +1247,8 @@ export default class SshHosts extends View {
         this.importFile(p, cx);
       })
       .size_full().min_h(0).bg(t.background).text_color(t.foreground)
-      .when(showSidebar, (el) => el.child(this.sidebar(t)))
-      .child(this.main(t, narrow))
-      .when(showRight, (el) => el.child(v_flex().w(this.panel === "form" ? 360 : 320).flex_none().h_full().bg(t.chrome).border_l(1).border_color(t.border).child(right)));
+      .when(showList, (el) => el.child(this.main(t, m, width - (right ? rightW : 0))))
+      .when(Boolean(right), (el) => el.child(v_flex().when(showList, (e) => e.w(rightW).flex_none()).when(!showList, (e) => e.flex_1())
+        .h_full().bg(t.chrome).border_l(1).border_color(t.border).child(right)));
   }
 }
