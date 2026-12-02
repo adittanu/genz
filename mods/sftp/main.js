@@ -1011,6 +1011,7 @@ export default class Sftp extends View {
     const editing = this.renaming === r.name;
     let el = h_flex().h(ROW_H).px(10).gap(12).items_center().rounded(7).cursor_pointer().text_size(12).text_color(t.dim);
     el = sel ? el.bg(t.selected) : el.hover(hover);
+    if (this.cursor === r.name && !sel) el = el.border_1().border_color(t.border); // the keyboard's place after Ctrl+click unselects it
     el = el.child(svg(ICON(r.icon)).size(16).flex_none().text_color(r.type === "d" || r.type === "l" ? t.accent : t.muted));
     el = editing
       ? el.child(div().flex_1().min_w(0).child(Input.new(this.nameInput).h(26).px(6).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(13).text_color(t.foreground)))
