@@ -1,7 +1,8 @@
 // SSH Hosts: a host manager that lives in its own tab.
 // One list: the hosts you used last on top, then every group as a section that folds.
-// Right: the selected host (connect, split, copy, edit), the host form, or Import / Export.
-// A press selects a row, a double press or Enter connects, Shift+Enter splits.
+// Right: the selected host (connect, split, browse files, copy, edit), the host form, or Import / Export.
+// A press selects a row, a double press or Enter connects, Shift+Enter splits, F browses its files
+// over SFTP (the sftp mod) in a tab, Shift+F in a split.
 // Hosts live in <appHome>/data/ssh-hosts.json.
 //
 // Speed. The rows are plain elements built in render(), which runs only after cx.notify() and
@@ -495,6 +496,19 @@ export default class SshHosts extends View {
     cx.notify();
   }
 
+  // The host's files in the sftp mod. The props are saved with the layout, so the password stays
+  // out of them: the sftp tab reads it from data/ssh-hosts.json when it connects.
+  files(h, place, cx) {
+    if (!h) return;
+    h.lastUsed = Date.now();
+    this.changed();
+    this.saveLater(cx);
+    const props = { host: { label: h.label ?? "", host: h.host ?? "", user: h.user ?? "", port: h.port ?? "", identity: h.identity ?? "", alias: h.alias ?? "", group: h.group ?? "" } };
+    if (place === "split") run("pane.split", { direction: "right", mod: "sftp", props });
+    else run("tab.new", { name: `${this.sessionName(h)} · Files`, mod: "sftp", props });
+    cx.notify();
+  }
+
   tick(cx) {
     if (!this.pending.length) return;
     // Once only, ever: a wrong password is retyped by hand. A finished entry must never be read
@@ -809,6 +823,7 @@ export default class SshHosts extends View {
     if (k === "n") return stop(() => this.edit(null, cx));
     if (i === null) return;
     if (k === "enter") return stop(() => this.connect(this.hosts[i], m.shift ? "split" : "tab", cx));
+    if (k === "f") return stop(() => this.files(this.hosts[i], m.shift ? "split" : "tab", cx));
     if (k === "e") return stop(() => this.edit(i, cx));
     if (k === "d") return stop(() => this.duplicate(i, cx));
     if (k === "c") return stop(() => this.copyCommand(i, cx));
@@ -970,6 +985,7 @@ export default class SshHosts extends View {
     if (sel) {
       return el
         .child(this.button(t, `row-connect-${i}`, "Connect", "primary", (e, cx) => this.connect(this.hosts[i], e?.modifiers?.shift ? "split" : "tab", cx), "play", "↵").h(28).px(10))
+        .child(this.iconButton(t, `row-files-${i}`, "folder", (cx) => this.files(this.hosts[i], "tab", cx), "Browse files (F)", false, false, 28))
         .child(this.iconButton(t, `row-split-${i}`, "split", (cx) => this.connect(this.hosts[i], "split", cx), "Open in a split (Shift+Enter)", false, false, 28));
     }
     return el
@@ -1078,7 +1094,8 @@ export default class SshHosts extends View {
               .child(this.text(t, v.hidden, v.group, 12, t.muted)))))
         .child(v_flex().gap(8)
           .child(this.button(t, "ssh-connect", "Connect", "primary", (_e, cx) => this.connect(h, "tab", cx), "play", "Enter").w_full().h(38))
-          .child(this.button(t, "ssh-split", "Open in a split", "plain", (_e, cx) => this.connect(h, "split", cx), "split", "Shift+Enter").w_full()))
+          .child(this.button(t, "ssh-split", "Open in a split", "plain", (_e, cx) => this.connect(h, "split", cx), "split", "Shift+Enter").w_full())
+          .child(this.button(t, "ssh-files", "Browse files", "plain", (e, cx) => this.files(h, e?.modifiers?.shift ? "split" : "tab", cx), "folder", "F").w_full()))
         .child(v_flex().px(12).py(4).rounded(10).bg(t.background).border_1().border_color(t.border)
           .child(this.infoRow(t, "Address", v.host, v.hidden, true))
           .child(this.infoRow(t, "Username", v.user, v.hidden, true))
@@ -1112,6 +1129,7 @@ export default class SshHosts extends View {
         .child(line(["↑", "↓"], "Move"))
         .child(line(["Enter"], "Connect"))
         .child(line(["Shift", "Enter"], "Connect in a split"))
+        .child(line(["F"], "Browse files (SFTP)"))
         .child(line(["/"], "Search"))
         .child(line(["N"], "New host")));
   }

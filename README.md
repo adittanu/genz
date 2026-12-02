@@ -29,6 +29,7 @@
 - **One name per agent.** Tabs name themselves after the agent's session title and keep following it (never touching tabs you named), and the agent's card and Pokémon use that same name.
 - **Pane headers on hover.** The `Claude Code · folder` header with split, zoom and close shows only while the pointer is on the pane.
 - **Tool buttons.** Files, Changes, Quota, SSH, Insights and Poké Ball folded behind one chevron (only the ones that are on show until you unfold them).
+- **SFTP from SSH Hosts.** Press `F` on a saved host (or its folder button) and its files open in a tab of their own: folders and breadcrumbs, a filter that also takes a path, upload by button or by dropping files, download, new folder, rename, delete, and a transfers list with progress and cancel. `Shift+F` opens it in a split. Windows, with Git for Windows installed.
 - A black Kreat header (a matte black app-icon tile with the wave mark, the name in Geist, a hairline under it) and switches in black tracks, bordered pane cards, and no status bar: the machine and branch sit in the corner of the Pokémon strip. The chrome (sidebar, tab bar, Pokémon strip) is near-black (`#0a0a0b`, the layout's `colors.chrome`) and the interface text is Geist (the layout's `ui_font`; terminals keep your font); everything else uses theme colors, so any Herdr theme works.
 
 ## What's in this repo
@@ -51,6 +52,7 @@ genz/
 │  ├─ apple-notes/   helper: notes window
 │  ├─ insights/      helper: usage analytics tab
 │  ├─ ssh-hosts/     helper: SSH host manager tab
+│  ├─ sftp/          helper: SFTP file browser for a saved host, opened from SSH Hosts
 │  └─ pokemon-agents/ a strip where each agent roams as a pixel Pokémon (any of the 974 from Gen 1 to 9 that SpriteCollab animates; right-click one to choose, by generation or by name; it cries when its agent finishes; a Pokédex tab keeps every one your agents have had; it gains two levels for every turn its agent finishes and evolves at the right level, one in a hundred is shiny, and it falls over when its agent hits an error): it walks and shows off moves while its agent works, hops when it needs you, celebrates when it's done, and sits about, then naps, when idle (Hide/Show on the strip folds it; Poké Ball button or ctrl-shift-y hides it)
 ├─ RECIPE.md                    a brief another agent can build the layout from
 ├─ preview.gif                  the animation at the top of this page (made-up agents and projects)
@@ -118,6 +120,7 @@ Parked agents are stored in the mod's localStorage (`parked`): title, agent, fol
 - **Network:** the Quota panel talks to the 9Router URL you type in; its password is saved as plain text in `data/9router-quota.json`. The Pokémon strip downloads each Pokémon's sprite sheets from GitHub (PMDCollab SpriteCollab) the first time it shows, and its picker downloads one icon sheet from play.pokemonshowdown.com, where each Pokémon's cry comes from too.
 - **Programs it runs:** `git`, `hc`, `curl` (Quota), `claude` (only if you use the branch-naming feature). On Windows the layout and its helper mods need no POSIX tools: folders, files and waits go through Herdr's `fs` and PowerShell. `sh` is only used to reach other ssh machines.
 - **Windows notifications:** `genz-toast` compiles `notify.cs` once with .NET Framework's `csc.exe` and registers a `herdr-genz:` link for your user (`HKCU\Software\Classes\herdr-genz`); a notification click opens that link. It only ever shows an agent, so a `herdr-genz:` link a web page opens can do nothing else. Delete that key if you remove the mod.
+- **SFTP:** the `sftp` mod compiles its `helper.cs` once with .NET Framework's `csc.exe` (into `data/sftp/`) and runs it in the background. The helper keeps one sftp connection open per tab, so a folder opens in one round trip, and listens on 127.0.0.1 only, behind a random token. It runs Git for Windows' `sftp` (Windows' own `sftp` can't be driven this way) through Windows' `ssh`, so your `~/.ssh/config`, keys, agent and `known_hosts` apply: a server it has never seen is added to `known_hosts`, a server whose key changed is refused. A saved password is read from `data/ssh-hosts.json` when the tab connects and is never written into the layout. The helper closes a connection after 10 idle minutes and quits after 15.
 - **Files outside its folder:** Insights reads your Claude and Codex session logs (`~/.claude/projects`, `~/.codex/sessions`) to build usage numbers. The `projects` mod can start Claude to name branches, and writes under `data/projects/`.
 - Tested on Herdr 0.1.x on Windows.
 
@@ -146,5 +149,6 @@ Built on Herdr's `main` layout and shipped mods. The Settled idea follows T3 Cod
 - Pokémon ikut tumbuh: tiap giliran agent selesai menambah 2 level, dan di level yang pas ia berevolusi (Charmander di Lv 16, Charmeleon di Lv 36). Satu dari seratus muncul shiny. Kalau agent-nya error, Pokémon-nya jatuh dan rebahan sampai agent jalan lagi.
 - Agent keluar dari Settled sendiri kalau bekerja lagi, butuh kamu, atau menyelesaikan giliran baru.
 - Lama idle dihitung dari stempel waktu core (`status_ms`), jadi agent yang sudah idle seminggu sebelum layout dipasang tetap terhitung seminggu.
+- SFTP: di tab SSH, tekan `F` pada sebuah host (atau tombol folder di barisnya) untuk membuka file-nya di tab sendiri: telusuri folder, upload (tombol Upload atau seret file ke sana), download, folder baru, ganti nama, hapus, dengan daftar transfer yang ada progres dan tombol batal. `Shift+F` membukanya di split. Butuh Windows dan Git for Windows.
 - Pasang: minta agent kamu, "Add the layout from https://github.com/adittanu/genz", atau salin `layouts/`, `backgrounds/` dan `mods/` ke `~/.config/herdr-app` (lihat bagian Install di atas), lalu `herdr-app do layout.switch --name genz`.
 - Catatan privasi: panel Quota memakai server 9Router milikmu (password disimpan plain text), dan Insights membaca log sesi Claude/Codex lokal.
